@@ -1,4 +1,4 @@
-// Panel de importaciones en segundo plano (abajo a la derecha, sobre todas las pantallas)
+// Panel global de tareas en segundo plano (abajo a la derecha, sobre todas las pantallas)
 .imp-panel {
   position: fixed;
   right: 20px;
@@ -50,12 +50,24 @@
   padding: 10px 16px 12px;
   border-top: 1px solid rgba(120, 150, 220, 0.12);
   animation: imp-item-entrada 240ms cubic-bezier(0.23, 1, 0.32, 1);
+  transition: opacity 320ms ease, transform 320ms cubic-bezier(0.23, 1, 0.32, 1);
   &:first-child { border-top: 0; }
 
   &__fila { display: flex; align-items: center; gap: 10px; }
   &__textos { display: flex; flex-direction: column; min-width: 0; flex: 1; }
   &__nombre { font-size: 0.86rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   &__tipo { font-size: 0.75rem; color: #A7B6DA; font-variant-numeric: tabular-nums; }
+  &__tipo--multilinea { line-height: 1.4; margin-top: 2px; }
+
+  &__abrir {
+    flex-shrink: 0; height: 26px; padding: 0 12px; border-radius: 999px;
+    border: 1px solid #22356A; background: transparent; color: #78C6FF;
+    font: inherit; font-size: 0.74rem; font-weight: 650; cursor: pointer;
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+    &:hover { background: rgba(120, 198, 255, 0.1); border-color: #78C6FF; color: #FFFFFF; }
+    &:active { transform: scale(0.97); }
+  }
+  &__abrir--quitar { color: #FF8A95; &:hover { background: rgba(255, 107, 122, 0.12); border-color: #FF6B7A; color: #FFFFFF; } }
 
   &__ver {
     margin-top: 6px; padding: 0; border: 0; background: none;
@@ -71,6 +83,11 @@
   &--error .imp-item__tipo { color: #FF8A95; }
   &--error .imp-barra span { background: #FF6B7A; }
   &--ok .imp-barra span { background: #39D98A; }
+  &--aviso .imp-barra span { background: #FFB547; }
+  &--simulacion.is-abierta { background: rgba(120, 198, 255, 0.05); }
+  // Los avisos de la app (antes snackbars) pueden ser frases largas: se muestran completas
+  &--aviso-app .imp-item__nombre { white-space: normal; font-weight: 550; line-height: 1.4; }
+  &.is-saliendo { opacity: 0; transform: translateY(4px); }
 }
 
 .imp-barra {
@@ -81,6 +98,8 @@
   }
   &--tarea { margin-top: 0; height: 3px; span { background: #FFB547; } }
   &--mini { margin: 0; height: 3px; border-radius: 0; }
+  // Sin avance medible (salud del server, cargar la operación...): una franja que se desliza
+  &--indeterminada span { width: 35%; right: auto; transform-origin: left center; animation: imp-deslizar 1.3s cubic-bezier(0.65, 0, 0.35, 1) infinite; }
 }
 
 .imp-icono {
@@ -89,15 +108,57 @@
   &--girando { border: 2px solid #22356A; border-top-color: #78C6FF; animation: imp-giro 900ms linear infinite; }
   &--ok { background: rgba(57, 217, 138, 0.16); color: #5FE3A1; }
   &--error { background: rgba(255, 107, 122, 0.16); color: #FF8A95; }
+  &--aviso { background: rgba(255, 181, 71, 0.16); color: #FFB547; }
+
+  // Terminada: el check se vuelve X al pasar el mouse o con foco de teclado
+  &--quitable {
+    position: relative; padding: 0; border: 0; font: inherit; font-size: 0.75rem; font-weight: 800; cursor: pointer;
+    transition: background-color 150ms ease, color 150ms ease;
+    .imp-icono__simbolo, .imp-icono__x { grid-area: 1 / 1; transition: opacity 150ms ease, transform 150ms ease; }
+    .imp-icono__x { opacity: 0; transform: scale(0.6); }
+    @media (hover: hover) and (pointer: fine) {
+      &:hover { background: rgba(255, 255, 255, 0.12); color: #FFFFFF; }
+      &:hover .imp-icono__simbolo { opacity: 0; transform: scale(0.6); }
+      &:hover .imp-icono__x { opacity: 1; transform: none; }
+    }
+    &:focus-visible { outline: 2px solid #78C6FF; outline-offset: 2px; background: rgba(255, 255, 255, 0.12); color: #FFFFFF; }
+    &:focus-visible .imp-icono__simbolo { opacity: 0; }
+    &:focus-visible .imp-icono__x { opacity: 1; transform: none; }
+    &:active { transform: scale(0.92); }
+  }
+}
+
+// Cerrar sesión con tareas en curso
+.tareas-salida {
+  position: fixed; inset: 0; z-index: 2600;
+  display: grid; place-items: center; padding: 20px;
+  background: rgba(3, 7, 18, 0.6); backdrop-filter: blur(3px);
+  animation: imp-fundido 180ms ease-out;
+
+  &__caja {
+    width: min(460px, 100%); padding: 24px; border-radius: 16px;
+    border: 1px solid #22356A; background: #0C1631; color: #EAF0FF;
+    box-shadow: 0 24px 48px -20px rgba(0, 0, 0, 0.8);
+    animation: imp-entrada 220ms cubic-bezier(0.23, 1, 0.32, 1);
+    h2 { margin: 0 0 10px; font-size: 1.1rem; font-weight: 700; }
+    p { margin: 0 0 10px; color: #A7B6DA; font-size: 0.9rem; line-height: 1.5; }
+  }
+  &__nota { font-size: 0.82rem !important; color: #FFB547 !important; }
+  &__acciones { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+  .boton--peligro { color: #fff; background: #D9465A; &:hover { background: #E85A6D; } }
 }
 
 @keyframes imp-entrada { from { opacity: 0; transform: translateY(16px) scale(0.97); } to { opacity: 1; transform: none; } }
 @keyframes imp-item-entrada { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @keyframes imp-giro { to { transform: rotate(360deg); } }
+@keyframes imp-deslizar { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@keyframes imp-fundido { from { opacity: 0; } to { opacity: 1; } }
 
 @media (prefers-reduced-motion: reduce) {
   .imp-panel, .imp-item { animation: none; }
   .imp-icono--girando { animation-duration: 2.4s; }
+  .imp-barra--indeterminada span { animation-duration: 3s; }
+  .tareas-salida, .tareas-salida__caja { animation: none; }
 }
 @media (max-width: 600px) {
   .imp-panel { right: 16px; bottom: 16px; }

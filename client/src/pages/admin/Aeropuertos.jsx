@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useAlTerminarImportacion, useImportaciones } from "../../importaciones/ImportacionesContext";
+import React, { useEffect, useMemo, useState } from "react";
+import { useImportaciones } from "../../importaciones/ImportacionesContext";
+import { useTareas } from "../../tareas/TareasContext";
 import {
-  BarraFiltros, Campo, Confirmacion, Etiqueta, IconoMas, Modal, PaginaGestion, Paginador, Segmentado, Selector, Tabla, ZonaArchivo,
+  BarraFiltros, Campo, Confirmacion, Etiqueta, IconoMas, Interruptor, Modal, PaginaGestion, Paginador, Segmentado, Selector, Tabla, ZonaArchivo,
 } from "../../components/Gestion/Gestion";
-import { actualizarSedes, listarPaises, listarTodosLosAeropuertos } from "../../api/catalogos";
+import { CATALOGO_AEROPUERTOS, cambiarSede as cambiarSedeApi, invalidarCatalogo, useAeropuertos, usePaises } from "../../api/catalogos";
 import { registrarAeropuerto, TIPO_ARCHIVO } from "../../api/importacion";
 import { useNotify } from "../../notifications/NotificationContext";
 import { TAMANIO_PAGINA } from "../../config";
@@ -12,8 +13,8 @@ const husoTexto = (h) => (h == null ? "—" : `UTC${h >= 0 ? "+" : "−"}${Math.
 
 export default function Aeropuertos() {
   const notify = useNotify();
-  const [aeropuertos, setAeropuertos] = useState([]);
-  const [cargando, setCargando] = useState(true);
+  // Catálogo en memoria de la sesión: se recarga con el botón, tras importar o tras cambiar una sede
+  const { datos: aeropuertos, cargando, recargar } = useAeropuertos({ onError: (e) => notify("danger", e.message) });
   const [texto, setTexto] = useState("");
   const [vista, setVista] = useState("todos");
   const [pagina, setPagina] = useState(1);
@@ -21,13 +22,6 @@ export default function Aeropuertos() {
   const { iniciar } = useImportaciones();
   const [enviando, setEnviando] = useState(false);
 
-  const cargar = useCallback(async () => {
-    setCargando(true);
-    try { setAeropuertos(await listarTodosLosAeropuertos()); } catch (e) { notify("danger", e.message); } finally { setCargando(false); }
-  }, [notify]);
-  useEffect(() => { cargar(); }, [cargar]);
-  // El catálogo es pequeño (decenas de aeropuertos): se recarga entero al terminar una importación
-  useAlTerminarImportacion("AEROPUERTOS", cargar);
 
   const sedes = aeropuertos.filter((a) => a.esSede);
   const filtrados = useMemo(() => {
@@ -40,15 +34,15 @@ export default function Aeropuertos() {
   useEffect(() => setPagina(1), [texto, vista]);
   const total = Math.max(1, Math.ceil(filtrados.length / TAMANIO_PAGINA));
 
+  // Solo se envía el aeropuerto tocado: si otro administrador cambió otra sede mientras tanto, no se pisa
   const cambiarSede = async () => {
     const { sede, activar } = modal;
-    const codigos = activar ? [...sedes.map((s) => s.codigo), sede.codigo] : sedes.map((s) => s.codigo).filter((c) => c !== sede.codigo);
     setEnviando(true);
     try {
-      const r = await actualizarSedes(codigos);
+      const r = await cambiarSedeApi(sede.codigo, activar);
       notify("success", r.mensaje);
       setModal(null);
-      cargar();
+      invalidarCatalogo(CATALOGO_AEROPUERTOS);
     } catch (e) {
       notify("danger", e.message);
     } finally {
@@ -77,6 +71,8 @@ export default function Aeropuertos() {
     <PaginaGestion
       titulo="Aeropuertos y sedes"
       descripcion="Las sedes son el origen de todos los envíos. Cambiarlas afecta a la próxima planificación de la operación."
+      onRecargar={recargar}
+      recargando={cargando}
       acciones={<button type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar aeropuertos</button>}
     >
       <BarraFiltros busqueda={texto} onBusqueda={setTexto} placeholder="Buscar código, ciudad, país o continente" resumen={!cargando && `${filtrados.length} aeropuertos · ${sedes.length} sedes`} />
@@ -89,10 +85,10 @@ export default function Aeropuertos() {
       {modal === "registrar" && (
         <RegistrarAeropuertos
           onCerrar={() => setModal(null)}
-          onListo={() => { setModal(null); cargar(); }}
-          onImportar={(archivo) => {
+          onListo={() => { setModal(null); invalidarCatalogo(CATALOGO_AEROPUERTOS); }}
+          onImportar={(archivos, omitirRepetidos) => {
             setModal(null);
-            iniciar({ archivo, request: { tipoArchivo: TIPO_ARCHIVO.AEROPUERTOS }, tipo: "AEROPUERTOS" }).catch((e) => notify("danger", e.message));
+            archivos.forEach((archivo) => iniciar({ archivo, request: { tipoArchivo: TIPO_ARCHIVO.AEROPUERTOS, omitirRepetidos }, tipo: "AEROPUERTOS" }).catch((e) => notify("danger", e.message)));
           }}
         />
       )}
@@ -116,14 +112,15 @@ export default function Aeropuertos() {
 function RegistrarAeropuertos({ onCerrar, onListo, onImportar }) {
   const notify = useNotify();
   const [modo, setModo] = useState("uno");
-  const [paises, setPaises] = useState([]);
+  const { datos: paises } = usePaises();
+  const { cupoImportaciones } = useTareas();
+  const [omitirRepetidos, setOmitirRepetidos] = useState(true);
   const [f, setF] = useState({ codigo: "", ciudad: "", pais: null, alias: "", capacidad: "", latitud: "", longitud: "" });
-  const [archivo, setArchivo] = useState(null);
+  const [archivos, setArchivos] = useState([]);
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState(null);
   const set = (k) => (e) => setF({ ...f, [k]: e?.target ? e.target.value : e });
 
-  useEffect(() => { listarPaises().then(setPaises).catch(() => {}); }, []);
   const opcionesPaises = useMemo(() => [...paises].sort((a, b) => a.nombre.localeCompare(b.nombre, "es")).map((p) => ({ value: p.nombre, label: p.nombre, detalle: `${p.continente} · ${husoTexto(p.husoHorario)}` })), [paises]);
 
   const registrar = async () => {
@@ -150,8 +147,8 @@ function RegistrarAeropuertos({ onCerrar, onListo, onImportar }) {
     <Modal titulo="Registrar aeropuertos" descripcion="Uno a la vez o el archivo de aeropuertos del curso." onCerrar={onCerrar} bloqueado={enviando} ancho="ancho"
       pie={<>
         <button type="button" className="boton boton--fantasma" onClick={onCerrar} disabled={enviando}>Cancelar</button>
-        <button type="button" className="boton boton--primario" disabled={enviando} onClick={() => (modo === "uno" ? registrar() : (archivo ? onImportar(archivo) : setError("Elige un archivo.")))}>
-          {modo === "uno" ? (enviando ? "Registrando..." : "Registrar aeropuerto") : "Importar archivo"}
+        <button type="button" className="boton boton--primario" disabled={enviando} onClick={() => (modo === "uno" ? registrar() : (archivos.length ? onImportar(archivos, omitirRepetidos) : setError("Elige al menos un archivo.")))}>
+          {modo === "uno" ? (enviando ? "Registrando..." : "Registrar aeropuerto") : archivos.length > 1 ? `Importar ${archivos.length} archivos` : "Importar archivo"}
         </button>
       </>}>
       <Segmentado nombre="Modo" opciones={[{ value: "uno", label: "Un aeropuerto" }, { value: "archivo", label: "Archivo" }]} value={modo} onChange={(v) => { setModo(v); setError(null); }} />
@@ -168,7 +165,8 @@ function RegistrarAeropuertos({ onCerrar, onListo, onImportar }) {
         </div>
       ) : (
         <>
-          <ZonaArchivo archivo={archivo} onArchivo={setArchivo} ayuda="El archivo de aeropuertos del curso (agrupado por continente, con coordenadas en grados, minutos y segundos). El país de cada aeropuerto debe existir. Solo quedan como sede las líneas que terminen con la palabra SEDE; las demás sedes se marcan aquí con «Hacer sede»." />
+          <ZonaArchivo archivos={archivos} onArchivos={setArchivos} max={cupoImportaciones} ayuda="El archivo de aeropuertos del curso (agrupado por continente, con coordenadas en grados, minutos y segundos). El país de cada aeropuerto debe existir. Solo quedan como sede las líneas que terminen con la palabra SEDE; las demás sedes se marcan aquí con «Hacer sede»." />
+          <Interruptor etiqueta="Omitir repetidos" descripcion="Salta los aeropuertos cuyo código ya existe (o se repite en el archivo). Si lo apagas, un repetido cancela la importación." activo={omitirRepetidos} onChange={setOmitirRepetidos} />
         </>
       )}
       {error && <p className="modal2__error" role="alert">{error}</p>}

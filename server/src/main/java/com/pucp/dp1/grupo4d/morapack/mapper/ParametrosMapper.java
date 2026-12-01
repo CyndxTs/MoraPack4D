@@ -70,6 +70,7 @@ public class ParametrosMapper {
         dto.setReplanificarAlRegistrarEvento(entity.getReplanificarAlRegistrarEvento());
         dto.setSegundosUmbralReplanificacion(entity.getSegundosUmbralReplanificacion());
         dto.setPurgaAutomatica(entity.getPurgaAutomatica());
+        dto.setVerificarSalud(entity.getVerificarSalud());
         return dto;
     }
 }

@@ -79,19 +79,23 @@ public class ParametrosEntity {
 
     // Operación: replanificación automática y purga (las gobierna el server con @Scheduled)
     @Column(name = "replanificacion_automatica", nullable = false)
-    private Boolean replanificacionAutomatica = true;
+    private Boolean replanificacionAutomatica = false;
 
     @Column(name = "minutos_espera_replanificacion", nullable = false)
     private Integer minutosEsperaReplanificacion = 15;
 
     @Column(name = "replanificar_al_registrar_evento", nullable = false)
-    private Boolean replanificarAlRegistrarEvento = true;
+    private Boolean replanificarAlRegistrarEvento = false;
 
     @Column(name = "segundos_umbral_replanificacion", nullable = false)
     private Integer segundosUmbralReplanificacion = 180;
 
     @Column(name = "purga_automatica", nullable = false)
     private Boolean purgaAutomatica = true;
+
+    // Web: muestra a todos el chequeo de salud del server/BD al entrar (útil con planes gratuitos que se duermen)
+    @Column(name = "verificar_salud", nullable = false)
+    private Boolean verificarSalud = true;
 
     @Transient
     private List<String> codOrigenes = new ArrayList<>();
@@ -161,6 +165,8 @@ public class ParametrosEntity {
     public void setSegundosUmbralReplanificacion(Integer segundosUmbralReplanificacion) { this.segundosUmbralReplanificacion = segundosUmbralReplanificacion; }
     public Boolean getPurgaAutomatica() { return purgaAutomatica; }
     public void setPurgaAutomatica(Boolean purgaAutomatica) { this.purgaAutomatica = purgaAutomatica; }
+    public Boolean getVerificarSalud() { return verificarSalud; }
+    public void setVerificarSalud(Boolean verificarSalud) { this.verificarSalud = verificarSalud; }
     public List<String> getCodOrigenes() { return codOrigenes; }
     public void setCodOrigenes(List<String> codOrigenes) { this.codOrigenes = codOrigenes; }
 }

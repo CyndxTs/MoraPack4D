@@ -8,9 +8,10 @@ export async function listarAeropuertosCliente() {
 
 export const obtenerCondiciones = () => post("/cliente/condiciones");
 
+// { solucion (solo sus pedidos), estado: CARGANDO | LISTA | SIN_DATOS | ERROR, version }
 export async function obtenerMiOperacion() {
   const { data } = await http.post("/cliente/operacion");
-  return data?.solucion ?? null;
+  return { solucion: data?.solucion ?? null, estado: data?.estado ?? (data?.solucion ? "LISTA" : "SIN_DATOS"), version: data?.version ?? 0 };
 }
 
 export async function listarMisPedidos(pagina = 0, tamanio = 100) {

@@ -1,15 +1,16 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { marcarReplanificando, useDatosOperacion } from "../../../operacion/datosOperacion";
 import ScenarioWorkspace from "../../../scenario/ScenarioWorkspace";
 import { ControlDivider, ControlRow, ControlsDropdown } from "../../../scenario/MapOverlays";
 import { aeropuertosDesdeCatalogo, aplicarSolucion, crearEscenarioVacio } from "../../../scenario/buildScenario";
 import { useClock } from "../../../scenario/useClock";
 import { ButtonAdd, LoadingOverlay } from "../../../components/UI/ui";
-import { listarTodosLosAeropuertos } from "../../../api/catalogos";
+import { useAeropuertos } from "../../../api/catalogos";
 import {
   CARPETA_EXPORTACION, eliminarReporte, esReplanificacionEnCurso, iniciarExportacion, nombreDeReporte,
-  obtenerOperacionActual, replanificarOperacion,
+  replanificarOperacion,
 } from "../../../api/escenarios";
-import { suscribir, normalizarEstado } from "../../../realtime/stompClient";
+import { useTareas } from "../../../tareas/TareasContext";
 import { esperarExportacion, prepararSeguimientoDeExportaciones } from "../../../realtime/exportaciones";
 import { useProgramacion } from "../../../operacion/useProgramacion";
 import { useNotify } from "../../../notifications/NotificationContext";
@@ -23,11 +24,22 @@ import configIcon from "../../../assets/icons/config.svg";
 
 const KEY_DASHBOARD_VISTO = "morapack.dashboardVisto";
 
+// Estado de carga de la operación -> tarea del panel global (el mapa sigue usable mientras tanto)
+const TAREA_CARGA = {
+  CARGANDO: [{ titulo: "Cargando operación…", detalle: "Se está reconstruyendo el plan vigente. Puedes seguir usando la aplicación.", estado: "cargando" }, null],
+  LISTA: [{ titulo: "Operación cargada", detalle: "Los vuelos y pedidos ya están en el mapa.", estado: "ok" }, 1500],
+  SIN_DATOS: [{ titulo: "No hay un plan vigente", detalle: "Usa Replanificar para generar la operación.", estado: "aviso" }, 6000],
+  ERROR: [{ titulo: "No se pudo cargar la operación", detalle: "El server no respondió. Recarga la página para reintentar.", estado: "error" }, 6000],
+};
+
 // Vista principal del trabajador: la operación en tiempo real (reloj real, mostrado en la zona de la sesión)
 export default function Operacion() {
   const notify = useNotify();
+  const { ponerTarea, quitarTarea } = useTareas();
+  // Datos compartidos: entrar y salir de esta pantalla no vuelve a pedir la operación ni los aeropuertos
+  const { operacion, estadoCarga, replanificando } = useDatosOperacion();
+  const { datos: aeropuertos } = useAeropuertos({ onError: (e) => notify("danger", e.message) });
   const [escenario, setEscenario] = useState(() => crearEscenarioVacio());
-  const [estado, setEstado] = useState({ estadoEjecucion: null, estadoFinalizacion: null });
   const [enviando, setEnviando] = useState(false);
   const [descargando, setDescargando] = useState(false);
   const [reporte, setReporte] = useState(null);
@@ -36,49 +48,28 @@ export default function Operacion() {
   const ahoraReal = useCallback(() => Date.now(), []);
   const nowMs = useClock(ahoraReal, true, 1000);
 
-  const recibirSolucion = useCallback((solucion) => {
-    setEscenario((prev) => aplicarSolucion(prev, solucion, Date.now()));
-  }, []);
-
-  // 1. Catálogo de aeropuertos + última solución que tenga el server
+  // Catálogo y solución -> escenario del mapa
   useEffect(() => {
-    let vivo = true;
-    (async () => {
-      try {
-        const aeropuertos = await listarTodosLosAeropuertos();
-        if (!vivo) return;
-        setEscenario((prev) => ({ ...prev, airports: { ...aeropuertosDesdeCatalogo(aeropuertos), ...prev.airports } }));
-        const actual = await obtenerOperacionActual();
-        if (vivo && actual) recibirSolucion(actual);
-      } catch (e) {
-        notify("danger", e.message);
-      }
-    })();
-    return () => { vivo = false; };
-  }, [notify, recibirSolucion]);
-
-  // 2. Soluciones y estados en vivo (cualquier trabajador puede haber lanzado la replanificación)
+    if (aeropuertos.length) setEscenario((prev) => ({ ...prev, airports: { ...aeropuertosDesdeCatalogo(aeropuertos), ...prev.airports } }));
+  }, [aeropuertos]);
   useEffect(() => {
-    const offSol = suscribir("/topic/operation", (payload) => recibirSolucion(payload?.solucion ?? payload));
-    const offEst = suscribir("/topic/operation-status", (status) => {
-      const e = normalizarEstado(status);
-      setEstado(e);
-      // El estado "replanificando / replanificada" ya se ve en el panel: solo se avisa lo que requiere atención
-      if (e.estadoEjecucion === "DETENIDO") {
-        if (e.estadoFinalizacion === "COLAPSO") notify("warning", "Replanificación con pedidos no atendidos (ver panel de pedidos).");
-        else if (e.estadoFinalizacion === "ERRONEO") notify("danger", "Error al replanificar la operación.");
-      }
-    });
-    return () => { offSol(); offEst(); };
-  }, [notify, recibirSolucion]);
+    if (operacion?.solucion) setEscenario((prev) => aplicarSolucion(prev, operacion.solucion, operacion.recibidaEn ?? Date.now()));
+  }, [operacion]);
 
-  const replanificando = estado.estadoEjecucion === "INICIADO" || estado.estadoEjecucion === "POR_INICIAR";
+  // La carga se muestra en el panel global de tareas (solo mientras se espera la primera solución)
+  const yaVisto = useRef(!!operacion);
+  useEffect(() => {
+    if (yaVisto.current && estadoCarga === "LISTA") return;
+    const [datos, quitarEnMs] = TAREA_CARGA[estadoCarga] ?? TAREA_CARGA.CARGANDO;
+    ponerTarea("operacion", datos, quitarEnMs);
+  }, [estadoCarga, ponerTarea]);
+  useEffect(() => () => quitarTarea("operacion"), [quitarTarea]);
 
   const onReplanificar = async () => {
     setEnviando(true);
     try {
       await replanificarOperacion();
-      setEstado({ estadoEjecucion: "INICIADO", estadoFinalizacion: null });
+      marcarReplanificando();
     } catch (e) {
       notify(esReplanificacionEnCurso(e) ? "info" : "danger", e.message);
     } finally {
@@ -119,7 +110,7 @@ export default function Operacion() {
       <div className="control-row control-row-main">
         <span className="control-label">Controles:</span>
         <div className="control-label-buttons">
-          <ButtonAdd icon={runIcon} label={replanificando ? "Replanificando..." : enviando ? "Espere..." : "Replanificar"} onClick={onReplanificar} disabled={enviando || replanificando} />
+          <ButtonAdd icon={runIcon} label={replanificando ? "Replanificando..." : estadoCarga === "CARGANDO" ? "Cargando..." : enviando ? "Espere..." : "Replanificar"} onClick={onReplanificar} disabled={enviando || replanificando || estadoCarga === "CARGANDO"} />
           <ButtonAdd icon={configIcon} label="Dashboard" onClick={() => setDashboardAbierto(true)} />
           <ButtonAdd icon={downloadIcon} label={descargando ? "Generando..." : "Reporte"} onClick={onDescargarReporte} disabled={descargando || !escenario.recibidoEn} />
         </div>

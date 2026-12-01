@@ -12,7 +12,7 @@ INSERT INTO `PARAMETROS` (
   `d_min`, `i_max`, `ele_min`, `ele_max`, `k_min`, `k_max`, `n_max`, `t_max`,
   `f_ua`, `f_ut`, `f_de`, `f_do`, `f_lj`,
   `replanificacion_automatica`, `minutos_espera_replanificacion`, `replanificar_al_registrar_evento`,
-  `segundos_umbral_replanificacion`, `purga_automatica`
+  `segundos_umbral_replanificacion`, `purga_automatica`, `verificar_salud`
 ) VALUES (
   1,
   2, 3,
@@ -20,6 +20,6 @@ INSERT INTO `PARAMETROS` (
   0.350,
   0.005, 3, 1, 2, 3, 5, 6, 7,
   1.015, 5000.0, 2000.0, 3000.0, 0.0085,
-  TRUE, 15, TRUE,
-  180, TRUE
+  FALSE, 15, FALSE,
+  180, TRUE, TRUE
 );

@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { Navigate, useLocation } from "react-router-dom";
+import { Link, Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "./AuthContext";
 import { RUTA_INICIO_POR_ROL, puedeEntrar } from "./session";
 import "./requireRole.scss";
@@ -23,6 +23,7 @@ export default function RequireRole({ roles, children }) {
           <h2>Esta sección requiere iniciar sesión</h2>
           <p>Ingresa con tu cuenta para continuar donde estabas.</p>
           <button type="button" onClick={() => abrirAuth("login", { desde })}>Iniciar sesión</button>
+          <Link to="/" replace className="acceso-requerido__volver">← Volver al inicio</Link>
         </div>
       </div>
     );

@@ -33,4 +33,16 @@
   }
 
   &__icono { font-size: 2rem; }
+
+  &__volver {
+    display: block;
+    width: fit-content;
+    margin: 14px auto 0;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: #9fb2d9;
+    text-decoration: none;
+    transition: color 160ms ease;
+    &:hover { color: #fff; }
+  }
 }

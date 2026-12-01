@@ -117,4 +117,14 @@ public interface PedidoRepository extends JpaRepository<PedidoEntity, Long> {
         @Param("codDestino") String codDestino,
         @Param("tipoEscenario") String tipoEscenario
     );
+
+    // Códigos que ya existen en el escenario (para omitir pedidos repetidos al importar un lote)
+    @Query(
+        value = "SELECT codigo FROM PEDIDO WHERE tipo_escenario = :tipoEscenario AND codigo IN (:codigos)",
+        nativeQuery = true
+    )
+    List<String> findCodigosExistentes(
+        @Param("tipoEscenario") String tipoEscenario,
+        @Param("codigos") java.util.Collection<String> codigos
+    );
 }

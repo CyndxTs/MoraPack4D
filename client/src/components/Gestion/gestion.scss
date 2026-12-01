@@ -150,6 +150,8 @@
     strong { font-weight: 600; color: var(--tinta); }
     span { font-size: 0.8rem; color: var(--tinta-3); max-width: 46ch; line-height: 1.45; }
   }
+  &__vacia--compacta { padding: 14px 16px; border-top: 1px dashed var(--trazo-suave); }
+  &__elegido + &__elegido { border-top: 1px solid var(--trazo-suave); }
   &__elegido {
     display: flex; align-items: center; gap: 12px; padding: 14px 16px;
     strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -266,3 +268,22 @@ details.avanzado {
   .campos { margin-top: 16px; }
 }
 .rejilla-2 > .tarjeta { margin-top: 0; }
+
+// Recargar tabla/vista (flecha circular)
+.boton-recargar {
+  display: inline-grid; place-items: center;
+  width: 40px; height: 40px; flex-shrink: 0;
+  border: 1px solid var(--trazo); border-radius: 999px;
+  background: transparent; color: var(--tinta-2); cursor: pointer;
+  transition: border-color 160ms ease, color 160ms ease, transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+  svg { transition: transform 300ms cubic-bezier(0.23, 1, 0.32, 1); }
+  &:hover:not(:disabled) { border-color: var(--cielo); color: #fff; }
+  &:hover:not(:disabled) svg { transform: rotate(60deg); }
+  &:active:not(:disabled) { transform: scale(0.95); }
+  &:focus-visible { outline: 2px solid var(--cielo); outline-offset: 2px; }
+  &:disabled { cursor: default; opacity: 0.7; }
+  &.is-cargando svg { animation: boton-recargar-giro 800ms linear infinite; }
+}
+@keyframes boton-recargar-giro { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .boton-recargar.is-cargando svg { animation-duration: 2.4s; } }
+.boton-recargar.is-en-espera { opacity: 0.6; }

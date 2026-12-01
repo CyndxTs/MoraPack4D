@@ -318,6 +318,23 @@ public class PedidoService {
         }
     }
 
+    // Pedidos de simulación repetidos por código: dentro del lote y contra la BD (los lotes anteriores del mismo
+    // archivo ya se guardaron, así que también se detectan los repetidos entre lotes). Devuelve cuántos quitó.
+    private int quitarRepetidos(List<PedidoEntity> pedidos, TipoEscenario tipoEscenario, boolean omitirRepetidos, int linea) {
+        Set<String> codigos = new HashSet<>();
+        List<String> repetidosEnLote = new ArrayList<>();
+        pedidos.forEach(p -> { if (!codigos.add(p.getCodigo())) repetidosEnLote.add(p.getCodigo()); });
+        Set<String> existentes = new HashSet<>(pedidoRepository.findCodigosExistentes(tipoEscenario.toString(), codigos));
+        if (!omitirRepetidos && (!repetidosEnLote.isEmpty() || !existentes.isEmpty())) {
+            String codigo = !repetidosEnLote.isEmpty() ? repetidosEnLote.get(0) : existentes.iterator().next();
+            throw new G4DException(String.format("El pedido '%s' está repetido (cerca de la línea #%d). Activa \"Omitir repetidos\" para saltarlo.", codigo, linea));
+        }
+        int antes = pedidos.size();
+        Set<String> vistos = new HashSet<>();
+        pedidos.removeIf(p -> existentes.contains(p.getCodigo()) || !vistos.add(p.getCodigo()));
+        return antes - pedidos.size();
+    }
+
     // Guarda un bloque de pedidos y, después (ya con id), las entregas directas en sede de ese bloque
     private void guardarLote(List<PedidoEntity> pedidos, List<PedidoEntity> entregasDirectas, String progressDestination) {
         importationService.batchSave(pedidos, progressDestination, "pedidos");
@@ -354,6 +371,11 @@ public class PedidoService {
                 throw new G4DException(String.format("El tipo de escenario ('%s') es inválido.", request.getTipoEscenario()));
             }
             boolean esSimulacion = tipoEscenario.equals(TipoEscenario.SIMULACION);
+            if (!esSimulacion) {
+                throw new G4DException("Por archivo solo se cargan pedidos de simulación. Los de operación se registran uno a uno.");
+            }
+            boolean omitirRepetidos = request.debeOmitirRepetidos();
+            int repetidos = 0;
             BufferedReader br = Files.newBufferedReader(archivo, G4DUtility.Reader.getFileCharset(archivo));
             communicationService.enviar(progressDestination, new ProgressPayload("Cargando recursos de importación", 1, 4));
             Map<String, UsuarioEntity> poolClientes = importationService.getNewLimitedPool(500);
@@ -429,19 +451,28 @@ public class PedidoService {
                 lProcesadas++;
                 if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, new ProgressPayload("Leyendo archivo", lProcesadas, lTotales));
                 if (pedidos.size() >= 500 || (lProcesadas == lTotales && !pedidos.isEmpty())) {
-                    this.guardarLote(pedidos, entregasDirectas, progressDestination);
+                    int quitados = this.quitarRepetidos(pedidos, tipoEscenario, omitirRepetidos, lProcesadas);
+                    repetidos += quitados;
+                    importados -= quitados;
+                    if (!pedidos.isEmpty()) this.guardarLote(pedidos, entregasDirectas, progressDestination);
                 }
             }
             if (!pedidos.isEmpty()) {
-                this.guardarLote(pedidos, entregasDirectas, progressDestination);
+                int quitados = this.quitarRepetidos(pedidos, tipoEscenario, omitirRepetidos, lProcesadas);
+                repetidos += quitados;
+                importados -= quitados;
+                if (!pedidos.isEmpty()) this.guardarLote(pedidos, entregasDirectas, progressDestination);
             }
+            if (repetidos > 0) System.out.printf("[*] PEDIDOS OMITIDOS POR CÓDIGO REPETIDO: '%d'%n", repetidos);
             if (atendidosEnSede > 0) System.out.printf("[*] PEDIDOS ATENDIDOS AL INSTANTE (DESTINO SEDE): '%d'%n", atendidosEnSede);
             if (omitidos > 0) System.out.printf("[*] PEDIDOS OMITIDOS POR CLIENTE INEXISTENTE: '%d' (clientes: %s)%n", omitidos, clientesInexistentes);
             poolMaxCodigos.clear();
             poolAeropuertos.clear();
             poolClientes.clear();
             br.close();
-            String detalle = (omitidos > 0) ? String.format("Se importaron %d pedidos. Se omitieron %d porque su cliente no existe.", importados, omitidos) : String.format("Se importaron %d pedidos.", importados);
+            String detalle = String.format("Se importaron %d pedidos.", importados)
+                    + ((omitidos > 0) ? String.format(" Se omitieron %d porque su cliente no existe.", omitidos) : "")
+                    + ((repetidos > 0) ? String.format(" Se omitieron %d repetidos.", repetidos) : "");
             communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.DETENIDO, EstadoFinalizacion.EXITOSO, detalle));
             return importados;
         } catch (ArrayIndexOutOfBoundsException | NoSuchElementException | NumberFormatException e) {

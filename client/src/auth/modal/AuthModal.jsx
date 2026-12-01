@@ -71,6 +71,10 @@ function Modal({ modal, cerrar, abrir, login, completarIngreso }) {
 
   const irA = (v) => { setError(null); setInfo(null); setVista(v); };
 
+  // En una página que pide sesión (p. ej. la sesión expiró ahí) se puede volver a la portada sin iniciar sesión
+  const enRutaProtegida = !!rolesDeRuta(location.pathname);
+  const volverAlInicio = () => { cerrar(); navigate("/", { replace: true }); };
+
   // Escape cierra; foco inicial dentro del modal; sin scroll de fondo
   useEffect(() => {
     const onKey = (e) => { if (e.key === "Escape" && !enviando) cerrar(); };
@@ -90,7 +94,6 @@ function Modal({ modal, cerrar, abrir, login, completarIngreso }) {
   // Tras iniciar sesión: se queda en la página si su rol puede verla; si no, a su inicio (registro: área del cliente)
   const alIngresar = useCallback((usuario, mensaje) => {
     cerrar();
-    if (mensaje) notify("success", mensaje);
     const destino = modal.desde ?? location.pathname + location.search;
     const roles = rolesDeRuta(destino.split("?")[0]);
     if (roles && puedeEntrar(usuario, roles)) {
@@ -213,6 +216,12 @@ function Modal({ modal, cerrar, abrir, login, completarIngreso }) {
         <div className="auth-globo" aria-hidden="true"><Suspense fallback={null}><Globo /></Suspense></div>
       )}
       <div className="auth-panel" role="dialog" aria-modal="true" aria-labelledby="auth-titulo" ref={panelRef}>
+        {enRutaProtegida && (
+          <button type="button" className="auth-volver" onClick={volverAlInicio} disabled={enviando}>
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            Volver al inicio
+          </button>
+        )}
         <button type="button" className="auth-cerrar" onClick={cerrar} aria-label="Cerrar" disabled={enviando}>✕</button>
 
         <header className="auth-header">

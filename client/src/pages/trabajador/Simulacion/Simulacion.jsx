@@ -5,8 +5,10 @@ import { ControlDivider, ControlRow, ControlsDropdown } from "../../../scenario/
 import { aeropuertosDesdeCatalogo, aplicarSolucion, crearEscenarioVacio, limpiarEscenario } from "../../../scenario/buildScenario";
 import { useClock } from "../../../scenario/useClock";
 import { ButtonAdd, SimulationLoadingOverlay } from "../../../components/UI/ui";
-import { listarTodosLosAeropuertos, obtenerParametros } from "../../../api/catalogos";
-import { detenerSimulacion, eliminarReporte, iniciarSimulacion, obtenerEstadoSimulacion } from "../../../api/escenarios";
+import { obtenerAeropuertos, obtenerParametros } from "../../../api/catalogos";
+import { detenerSimulacion, eliminarReporte, iniciarSimulacion, obtenerEstadoSimulacion, olvidarSimulacion } from "../../../api/escenarios";
+import { useAuth } from "../../../auth/AuthContext";
+import { MAX_SIMULACIONES, useTareaMientras, useTareas } from "../../../tareas/TareasContext";
 import ReporteModal from "../../../components/Reporte/ReporteModal";
 import { normalizarEstado, suscribir } from "../../../realtime/stompClient";
 import { useNotify } from "../../../notifications/NotificationContext";
@@ -34,6 +36,8 @@ export default function Simulacion() {
   const navigate = useNavigate();
   const { state: estadoRuta } = useLocation();
   const notify = useNotify();
+  const { usuario } = useAuth();
+  const { simulacionesAbiertas } = useTareas();
 
   // Entrar a "Simulación" lleva a la simulación abierta (sigue corriendo en el server aunque se cambie de pestaña)
   useEffect(() => {
@@ -68,20 +72,50 @@ export default function Simulacion() {
   const corriendo = !!meta?.realInicioMs && !meta?.congeladoEn;
   const nowMs = useClock(calcularAhora, corriendo);
 
-  // ---------------- Catálogos ----------------
+  // ---------------- Catálogos (tarea "Preparando entorno de simulación" en el panel global) ----------------
+  const [preparando, setPreparando] = useState(true);
+  useTareaMientras("entorno-simulacion", preparando, {
+    titulo: "Preparando entorno de simulación…",
+    detalle: "Cargando aeropuertos y parámetros. Puedes seguir usando la aplicación.",
+  });
   useEffect(() => {
     limpiarSimulacionesViejas();
+    let vivo = true;
     (async () => {
       try {
-        const [aeropuertos, parametros] = await Promise.all([listarTodosLosAeropuertos(), obtenerParametros()]);
+        const [aeropuertos, parametros] = await Promise.all([obtenerAeropuertos(), obtenerParametros()]);
+        if (!vivo) return;
         setCatalogo(aeropuertos);
         setParametrosBase(parametros);
         setEscenario((prev) => ({ ...prev, airports: { ...aeropuertosDesdeCatalogo(aeropuertos), ...prev.airports } }));
       } catch (e) {
-        notify("danger", e.message);
+        if (vivo) notify("danger", e.message);
+      } finally {
+        if (vivo) setPreparando(false);
       }
     })();
+    return () => { vivo = false; };
   }, [notify]);
+
+  // Máximo de simulaciones abiertas (en curso o terminadas sin quitar del panel)
+  const abrirConfiguracion = useCallback(() => {
+    if (simulacionesAbiertas >= MAX_SIMULACIONES) {
+      notify("warning", `Tienes ${MAX_SIMULACIONES} simulaciones abiertas. Cierra una desde el panel de tareas (la X sobre su check) para iniciar otra.`);
+      return false;
+    }
+    setConfigAbierta(true);
+    return true;
+  }, [simulacionesAbiertas, notify]);
+
+  // "Nueva simulación" llega aquí con { nueva, configurar }: se abre la configuración directamente
+  useEffect(() => {
+    if (!idTransaccion && estadoRuta?.configurar) abrirConfiguracion();
+  }, [idTransaccion, estadoRuta]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const nuevaSimulacion = () => {
+    if (simulacionesAbiertas >= MAX_SIMULACIONES) { abrirConfiguracion(); return; }
+    navigate(BASE, { state: { nueva: true, configurar: true } });
+  };
 
   // ---------------- Suscripción a la simulación de la URL ----------------
   useEffect(() => {
@@ -116,18 +150,15 @@ export default function Simulacion() {
       const { estadoEjecucion, estadoFinalizacion, mensaje } = normalizarEstado(status);
       if (estadoEjecucion === "INICIADO") {
         if (!metaRef.current?.realInicioMs) actualizarMeta({ realInicioMs: Date.now() });
-        notify("success", "¡Simulación en curso!");
       } else if (estadoEjecucion === "DETENIDO") {
         actualizarMeta({ terminada: estadoFinalizacion ?? "EXITOSO", ...(mensaje ? { mensajeColapso: mensaje } : {}) });
-        if (estadoFinalizacion === "EXITOSO") notify("success", "El server terminó de planificar la semana.");
-        else if (estadoFinalizacion === "COLAPSO") { notify("danger", "¡ALERTA DE COLAPSO LOGÍSTICO!"); setColapsoAbierto(true); }
-        else if (estadoFinalizacion === "ERRONEO") notify("danger", "La simulación terminó con un error en el server.");
+        // El estado se ve en el panel de tareas; el colapso además abre su modal
+        if (estadoFinalizacion === "COLAPSO") setColapsoAbierto(true);
       }
     });
     const offRep = suscribir(`/topic/exportation-${idTransaccion}`, (archivo) => {
       if (archivo?.nombre) {
         actualizarMeta({ reporte: { nombre: archivo.nombre, ruta: archivo.ruta } });
-        notify("info", "Reporte de la simulación disponible.");
       }
     });
     // Al volver a la pestaña (o tras un F5) se pregunta al server cómo va: pudo avanzar o terminar mientras no se veía
@@ -154,13 +185,14 @@ export default function Simulacion() {
   }, [idTransaccion, navigate, notify, actualizarMeta]);
 
   // ---------------- Fin visual: pasó la fecha fin y ya no hay vuelos -> se congela el reloj ----------------
+  // No espera al server: tras el fin todavía desaloja unos días simulados de plazos antes de dar la semana por
+  // terminada y generar el reporte (el modal del reporte se abre solo cuando llega)
   const hayVuelosPendientes = useMemo(() => escenario.flights.some((f) => nowMs < f.endMs), [escenario.flights, nowMs]);
   useEffect(() => {
-    if (!meta || meta.congeladoEn || !meta.terminada || !meta.realInicioMs) return;
+    if (!meta || meta.congeladoEn || !meta.realInicioMs) return;
     if (meta.terminada === "COLAPSO" || meta.terminada === "FORZADO") return;
     if (nowMs >= meta.finMs && !hayVuelosPendientes) {
       actualizarMeta({ congeladoEn: nowMs });
-      notify("success", "Visualización completada.");
     }
   }, [meta, nowMs, hayVuelosPendientes, actualizarMeta, notify]);
 
@@ -180,7 +212,7 @@ export default function Simulacion() {
         multiplicadorTemporal: multiplicador,
         saltoDeAlgoritmo: salto,
       });
-      guardarMeta(id, { inicioMs, finMs, multiplicador, salto, realInicioMs: null, creadaEn: Date.now() });
+      guardarMeta(id, { inicioMs, finMs, multiplicador, salto, realInicioMs: null, creadaEn: Date.now(), codUsuario: usuario?.codigo ?? null });
       setConfigAbierta(false);
       navigate(`${BASE}/${id}`);
     } catch (e) {
@@ -197,10 +229,9 @@ export default function Simulacion() {
     const id = idTransaccion;
     setCancelando(true);
     try { if (id) await detenerSimulacion(id); } catch { /* el server ya no la tenía */ }
-    if (id) borrarSimulacion(id);
+    if (id) { borrarSimulacion(id); olvidarSimulacion(id).catch(() => {}); }
     setCancelando(false);
     setMeta(null);
-    notify("info", "Simulación cancelada.");
     navigate(BASE, { replace: true, state: { nueva: true } });
   };
 
@@ -210,8 +241,8 @@ export default function Simulacion() {
       try { await detenerSimulacion(id); } catch { /* ya había terminado en el server */ }
     }
     if (meta?.reporte) await eliminarReporte(meta.reporte);
-    if (id) borrarSimulacion(id);
-    navigate(BASE);
+    if (id) { borrarSimulacion(id); olvidarSimulacion(id).catch(() => {}); }
+    navigate(BASE, { state: { nueva: true } });
   };
 
   const abrirReporte = () => {
@@ -242,18 +273,18 @@ export default function Simulacion() {
       <div className="control-row control-row-main">
         <span className="control-label">Controles:</span>
         <div className="control-label-buttons">
-          {!meta && <ButtonAdd icon={runIcon} label="Generar plan" onClick={() => setConfigAbierta(true)} />}
+          {!meta && <ButtonAdd icon={runIcon} label="Generar plan" onClick={abrirConfiguracion} disabled={preparando} />}
           {meta && (
-            <ButtonAdd icon={stopIcon} className="btn-stop" label={meta.terminada ? "Cerrar simulación" : "Detener"} onClick={cerrarSimulacion} />
+            <ButtonAdd icon={stopIcon} className="btn-stop" label={meta.terminada || meta.congeladoEn ? "Cerrar simulación" : "Detener"} onClick={cerrarSimulacion} />
           )}
           {meta?.reporte && <ButtonAdd icon={downloadIcon} label="Ver reporte" onClick={abrirReporte} />}
-          {meta && <ButtonAdd icon={runIcon} label="Nueva simulación" onClick={() => navigate(BASE, { state: { nueva: true } })} />}
+          {meta && <ButtonAdd icon={runIcon} label="Nueva simulación" onClick={nuevaSimulacion} />}
         </div>
       </div>
       <ControlDivider />
       <ControlRow label={`Simulación (${zonaCorta()}):`} value={meta ? formatFecha(nowMs, true) : "—"} color="var(--cielo)" />
       <ControlRow label="Transcurrido (simulado):" value={meta ? formatDuration((nowMs - meta.inicioMs) / 1000) : "00h : 00m : 00s"} />
-      <ControlRow label="Estado:" value={!meta ? "Sin simulación" : meta.terminada ? ESTADO_TEXTO[meta.terminada] ?? meta.terminada : meta.realInicioMs ? "En curso" : "Iniciando..."} />
+      <ControlRow label="Estado:" value={!meta ? "Sin simulación" : meta.terminada ? ESTADO_TEXTO[meta.terminada] ?? meta.terminada : meta.congeladoEn ? "Completada · generando reporte" : meta.realInicioMs ? "En curso" : "Iniciando..."} />
       <ControlDivider />
       <ControlRow label={`Hora actual (${zonaCorta()}):`} value={formatFecha(Date.now(), true)} color="var(--tinta-3)" />
       <ControlRow label="Cronómetro (real):" value={meta?.realInicioMs ? formatDuration((nowMs - meta.inicioMs) / meta.multiplicador / 1000) : "00h : 00m : 00s"} />

@@ -72,10 +72,10 @@ public class G4DController {
         return ResponseEntity.ok(response);
     }
 
+    // { solucion, estado: CARGANDO | LISTA | SIN_DATOS | ERROR, version, replanificando }
     @PostMapping("/operation-current")
     public ResponseEntity<SolutionPayload> obtenerOperacionActual() {
-        SolutionPayload payload = g4dService.obtenerOperacionActual();
-        return (payload != null) ? ResponseEntity.ok(payload) : ResponseEntity.noContent().build();
+        return ResponseEntity.ok(g4dService.obtenerOperacionActual());
     }
 
     // Próxima replanificación automática programada por el server
@@ -167,6 +167,18 @@ public class G4DController {
     @PostMapping("/exportation-send")
     public ResponseEntity<GenericResponse> enviarExportacion(@RequestBody ReportSendRequest request) {
         return ResponseEntity.ok(envioReporteService.iniciarEnvio(request.getNombre(), request.getCorreo()));
+    }
+
+    // Tareas del usuario de la sesión (importaciones y simulaciones) para rearmar su panel al iniciar sesión
+    @PostMapping("/task-list")
+    public ResponseEntity<Map<String, Object>> listarTareas() {
+        return ResponseEntity.ok(g4dService.listarTareas());
+    }
+
+    // El usuario quitó una simulación terminada de su panel
+    @PostMapping("/simulation-forget")
+    public ResponseEntity<GenericResponse> olvidarSimulacion(@RequestBody TransactionRequest request) {
+        return ResponseEntity.ok(g4dService.olvidarSimulacionDeUsuario(request.getIdTransaccion()));
     }
 
     // Estado de una simulación para retomarla al volver a su pestaña

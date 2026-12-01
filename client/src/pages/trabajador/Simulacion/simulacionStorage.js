@@ -1,6 +1,10 @@
+import { emitir } from "../../../auth/eventos";
+import { parseServerDateTime } from "../../../utils/fechas";
+
 // Persistencia de una simulación en curso:
 //  - meta (pequeña) en localStorage: la misma simulación se puede abrir en otra pestaña con su URL
 //  - última solución en sessionStorage: al recargar (F5) el mapa no queda vacío hasta el siguiente bloque
+// Cada cambio de meta emite "simulaciones" en el bus: el panel de tareas se actualiza al instante.
 
 const KEY_META = (id) => `morapack.simulacion.${id}`;
 const KEY_SOL = (id) => `morapack.simulacion.${id}.solucion`;
@@ -13,12 +17,90 @@ export function leerMeta(id) {
 
 export function guardarMeta(id, meta) {
   try { localStorage.setItem(KEY_META(id), JSON.stringify(meta)); } catch { /* storage lleno */ }
+  emitir("simulaciones");
   return meta;
+}
+
+// Mezcla cambios con lo guardado (lo usa el panel, que no tiene la meta en su estado)
+export function actualizarMetaGuardada(id, cambios) {
+  const actual = leerMeta(id);
+  if (!actual) return null;
+  return guardarMeta(id, { ...actual, ...cambios });
 }
 
 export function borrarSimulacion(id) {
   localStorage.removeItem(KEY_META(id));
   sessionStorage.removeItem(KEY_SOL(id));
+  emitir("simulaciones");
+}
+
+const esClaveMeta = (k) => /^morapack\.simulacion\.[^.]+$/.test(k);
+
+// Todas las simulaciones de este navegador: [{ id, ...meta }] (más antigua primero)
+export function listarSimulaciones() {
+  const lista = [];
+  Object.keys(localStorage).filter(esClaveMeta).forEach((k) => {
+    try {
+      const meta = JSON.parse(localStorage.getItem(k));
+      if (meta) lista.push({ id: k.split(".")[2], ...meta });
+    } catch { /* ignorar */ }
+  });
+  return lista.sort((a, b) => (a.creadaEn ?? 0) - (b.creadaEn ?? 0));
+}
+
+// Al cerrar sesión: el server es quien las devuelve al volver a entrar (task-list)
+export function borrarTodasLasSimulaciones() {
+  Object.keys(localStorage).filter(esClaveMeta).forEach((k) => {
+    localStorage.removeItem(k);
+    sessionStorage.removeItem(`${k}.solucion`);
+  });
+  emitir("simulaciones");
+}
+
+// Meta rearmada con lo que guarda el server (otra pestaña/equipo o tras volver a iniciar sesión)
+export function metaDesdeServer(tarea, codUsuario) {
+  const m = tarea.meta ?? {};
+  const inicioMs = parseServerDateTime(m.fechaHoraInicio);
+  const finMs = parseServerDateTime(m.fechaHoraFin);
+  if (inicioMs == null || finMs == null) return null;
+  const terminada = tarea.estado && tarea.estado !== "EN_CURSO" ? tarea.estado : undefined;
+  return {
+    inicioMs,
+    finMs,
+    multiplicador: Number(m.multiplicadorTemporal) || 120,
+    salto: Number(m.saltoDeAlgoritmo) || 2,
+    realInicioMs: m.realInicioMs ?? null,
+    creadaEn: m.creadaEnMs ?? Date.now(),
+    codUsuario,
+    ...(terminada ? { terminada } : {}),
+    ...(tarea.mensaje && terminada === "COLAPSO" ? { mensajeColapso: tarea.mensaje } : {}),
+    ...(tarea.reporte?.nombre ? { reporte: { nombre: tarea.reporte.nombre, ruta: tarea.reporte.ruta } } : {}),
+  };
+}
+
+// Tiempo simulado actual de una simulación (mismo cálculo que el reloj de la pantalla)
+export function ahoraSimulado(meta, ahora = Date.now()) {
+  if (meta.congeladoEn) return meta.congeladoEn;
+  if (!meta.realInicioMs) return meta.inicioMs;
+  return meta.inicioMs + (ahora - meta.realInicioMs) * meta.multiplicador;
+}
+
+// Estado para el panel: { fase, resultado?, pct }
+//  - iniciando: aún no llega el primer bloque
+//  - curso:     el reloj simulado no llega al fin
+//  - cierre:    la visualización ya llegó al fin, pero el server sigue cerrando la semana (desaloja la ventana de
+//               plazos, unos días simulados más) y luego genera el reporte. Ya se puede ver o quitar.
+//  - fin:       el server terminó (EXITOSO, COLAPSO, FORZADO o ERRONEO)
+export function estadoDeSimulacion(meta, ahora = Date.now()) {
+  const total = Math.max(1, meta.finMs - meta.inicioMs);
+  const simulado = Math.min(meta.finMs, ahoraSimulado(meta, ahora));
+  const pct = Math.max(0, Math.min(100, ((simulado - meta.inicioMs) / total) * 100));
+  if (["COLAPSO", "FORZADO", "ERRONEO"].includes(meta.terminada)) return { fase: "fin", resultado: meta.terminada, pct };
+  if (!meta.realInicioMs && !meta.terminada) return { fase: "iniciando", pct: 0 };
+  if (meta.congeladoEn || simulado >= meta.finMs) {
+    return meta.terminada ? { fase: "fin", resultado: "EXITOSO", pct: 100 } : { fase: "cierre", pct: 100 };
+  }
+  return { fase: "curso", pct };
 }
 
 export function leerSolucion(id) {

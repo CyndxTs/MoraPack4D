@@ -38,7 +38,6 @@ export function AuthProvider({ children }) {
 
   // Sesión vencida o cerrada desde el server: aviso + modal de login sobre la misma página
   useEffect(() => escuchar("sesion-expirada", (mensaje) => {
-    notify("warning", mensaje || "Tu sesión expiró. Vuelve a iniciar sesión.");
     setModal({ vista: "login", aviso: "Tu sesión expiró. Vuelve a iniciar sesión para continuar." });
   }), [notify]);
 

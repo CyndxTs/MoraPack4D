@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import "./gestion.scss";
 
 /**
@@ -6,7 +6,8 @@ import "./gestion.scss";
  * selector segmentado, modal con pie de acciones, zona para soltar archivos y confirmación.
  */
 
-export function PaginaGestion({ titulo, descripcion, acciones, pestanas, children }) {
+// 'onRecargar': muestra el botón de recargar la tabla (la tabla no se vuelve a pedir sola al cambiar de pantalla)
+export function PaginaGestion({ titulo, descripcion, acciones, pestanas, onRecargar, recargando = false, children }) {
   return (
     <div className="gestion-scroll"><div className="gestion">
       <header className="gestion__cabecera">
@@ -15,7 +16,12 @@ export function PaginaGestion({ titulo, descripcion, acciones, pestanas, childre
           <h1>{titulo}</h1>
           {descripcion && <p>{descripcion}</p>}
         </div>
-        {acciones && <div className="gestion__acciones">{acciones}</div>}
+        {(acciones || onRecargar) && (
+          <div className="gestion__acciones">
+            {onRecargar && <BotonRecargar onClick={onRecargar} cargando={recargando} />}
+            {acciones}
+          </div>
+        )}
       </header>
       {children}
     </div></div>
@@ -28,6 +34,20 @@ const IconoBuscar = () => (
 const IconoFiltro = () => (
   <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M3 5h14M6 10h8M8.5 15h3" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
 );
+export const IconoRecargar = () => (
+  <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.76-4.24M16 4v3.5h-3.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+);
+
+// Botón redondo para recargar una tabla o vista. Mientras carga se deshabilita: varios clics seguidos son una sola petición.
+export function BotonRecargar({ onClick, cargando = false, etiqueta = "Recargar", className = "" }) {
+  return (
+    <button type="button" className={`boton-recargar${cargando ? " is-cargando" : ""} ${className}`.trim()} onClick={onClick} disabled={cargando}
+      aria-label={etiqueta} title={etiqueta}>
+      <IconoRecargar />
+    </button>
+  );
+}
+
 export const IconoMas = () => (
   <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 4v12M4 10h12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>
 );
@@ -132,29 +152,53 @@ export function Modal({ titulo, descripcion, onCerrar, children, pie, ancho = "n
   );
 }
 
-export function ZonaArchivo({ archivo, onArchivo, ayuda, accept = ".txt" }) {
+export const MAX_MB_ARCHIVO = 200;
+const fmtTamanio = (b) => (b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${(b / 1024).toFixed(1)} KB`);
+
+// Zona para soltar archivos. 'max' = cuántos se pueden elegir (el panel de tareas admite 5 importaciones a la vez
+// en total). Cada archivo pesa como máximo MAX_MB_ARCHIVO.
+export function ZonaArchivo({ archivos = [], onArchivos, ayuda, accept = ".txt", max = 1 }) {
   const id = useId();
+  const [aviso, setAviso] = useState(null);
+  const agregar = (lista) => {
+    const nuevos = [...lista];
+    const grandes = nuevos.filter((f) => f.size > MAX_MB_ARCHIVO * 1024 * 1024);
+    const validos = nuevos.filter((f) => f.size <= MAX_MB_ARCHIVO * 1024 * 1024 && !archivos.some((a) => a.name === f.name && a.size === f.size));
+    const caben = Math.max(0, max - archivos.length);
+    const mensajes = [];
+    if (grandes.length) mensajes.push(`${grandes.map((f) => f.name).join(", ")} supera${grandes.length > 1 ? "n" : ""} los ${MAX_MB_ARCHIVO} MB.`);
+    if (validos.length > caben) mensajes.push(max <= 0 ? "Ya hay 5 importaciones en curso: espera a que termine una." : `Solo puedes agregar ${max} ${max === 1 ? "archivo" : "archivos"} ahora (máximo 5 importaciones a la vez).`);
+    setAviso(mensajes.length ? mensajes.join(" ") : null);
+    if (validos.length && caben) onArchivos([...archivos, ...validos.slice(0, caben)]);
+  };
   const soltar = (e) => {
     e.preventDefault();
-    const f = e.dataTransfer.files?.[0];
-    if (f) onArchivo(f);
+    if (e.dataTransfer.files?.length) agregar(e.dataTransfer.files);
   };
+  const quitar = (i) => { setAviso(null); onArchivos(archivos.filter((_, j) => j !== i)); };
+  const lleno = archivos.length >= max;
   return (
-    <div className={`zona-archivo${archivo ? " tiene-archivo" : ""}`} onDragOver={(e) => e.preventDefault()} onDrop={soltar}>
-      <input id={id} type="file" accept={accept} onChange={(e) => onArchivo(e.target.files[0] ?? null)} />
-      {archivo ? (
-        <div className="zona-archivo__elegido">
-          <strong>{archivo.name}</strong>
-          <span>{(archivo.size / 1024).toFixed(1)} KB</span>
-          <button type="button" className="boton boton--fantasma" onClick={() => onArchivo(null)}>Quitar</button>
-        </div>
-      ) : (
-        <label htmlFor={id} className="zona-archivo__vacia">
-          <strong>Arrastra el archivo aquí o haz clic para elegirlo</strong>
-          {ayuda && <span>{ayuda}</span>}
-        </label>
-      )}
-    </div>
+    <>
+      <div className={`zona-archivo${archivos.length ? " tiene-archivo" : ""}`} onDragOver={(e) => e.preventDefault()} onDrop={soltar}>
+        <input id={id} type="file" accept={accept} multiple={max > 1} disabled={lleno}
+          onChange={(e) => { agregar(e.target.files ?? []); e.target.value = ""; }} />
+        {archivos.map((archivo, i) => (
+          <div key={`${archivo.name}-${i}`} className="zona-archivo__elegido">
+            <strong title={archivo.name}>{archivo.name}</strong>
+            <span>{fmtTamanio(archivo.size)}</span>
+            <button type="button" className="boton boton--fantasma" onClick={() => quitar(i)}>Quitar</button>
+          </div>
+        ))}
+        {!lleno && (
+          <label htmlFor={id} className={`zona-archivo__vacia${archivos.length ? " zona-archivo__vacia--compacta" : ""}`}>
+            <strong>{archivos.length ? "Agregar otro archivo" : max > 1 ? "Arrastra los archivos aquí o haz clic para elegirlos" : "Arrastra el archivo aquí o haz clic para elegirlo"}</strong>
+            {!archivos.length && ayuda && <span>{ayuda}</span>}
+            <span>{max > 1 ? `Hasta ${max} archivos · ` : ""}Máximo {MAX_MB_ARCHIVO} MB por archivo</span>
+          </label>
+        )}
+      </div>
+      {aviso && <p className="modal2__error" role="alert">{aviso}</p>}
+    </>
   );
 }
 

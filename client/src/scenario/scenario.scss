@@ -11,7 +11,10 @@
   width: 100%;
   max-width: 100vw;
   height: calc(100vh - var(--nav-height));
-  overflow: hidden; 
+  // El .page global trae min-height: 100vh: el mapa medía 64 px más que la ventana y lo anclado abajo
+  // (la leyenda minimizada) quedaba fuera de la vista
+  min-height: 0;
+  overflow: hidden;
   background-color: var(--marino);
 }
 

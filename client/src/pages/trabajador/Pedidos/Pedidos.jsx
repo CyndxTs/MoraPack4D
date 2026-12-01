@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  BarraFiltros, Campo, Confirmacion, Etiqueta, IconoMas, Modal, PaginaGestion, Paginador, Segmentado, Selector, Tabla, ZonaArchivo,
+  BarraFiltros, Campo, Confirmacion, Etiqueta, IconoMas, Interruptor, Modal, PaginaGestion, Paginador, Segmentado, Selector, Tabla, ZonaArchivo,
 } from "../../../components/Gestion/Gestion";
-import { cancelarPedido, filtrarPedidosPagina, listarClientes, listarTodosLosAeropuertos } from "../../../api/catalogos";
+import { cancelarPedido, filtrarPedidosPagina, listarClientes, useAeropuertos } from "../../../api/catalogos";
+import { useTareas } from "../../../tareas/TareasContext";
 import { invalidarPaginado, usePaginado } from "../../../paginacion/usePaginado";
 import { useImportaciones } from "../../../importaciones/ImportacionesContext";
 import { registrarPedido, TIPO_ARCHIVO } from "../../../api/importacion";
@@ -81,6 +82,8 @@ export default function Pedidos() {
     <PaginaGestion
       titulo="Pedidos"
       descripcion="Pedidos de operación y de simulación. Los de operación activos se pueden cancelar mientras ningún vuelo haya despegado."
+      onRecargar={recargar}
+      recargando={cargando}
       acciones={<button type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar pedidos</button>}
     >
       <BarraFiltros
@@ -114,9 +117,9 @@ export default function Pedidos() {
         <RegistrarPedidosModal
           onCerrar={() => setModal(null)}
           onListo={() => { setModal(null); invalidarPaginado("pedidos"); }}
-          onImportar={(archivo, request) => {
+          onImportar={(archivos, request) => {
             setModal(null);
-            iniciar({ archivo, request, tipo: "PEDIDOS" }).catch((e) => notify("danger", e.message));
+            archivos.forEach((archivo) => iniciar({ archivo, request, tipo: "PEDIDOS" }).catch((e) => notify("danger", e.message)));
           }}
         />
       )}
@@ -159,7 +162,9 @@ function RegistrarPedidosModal({ onCerrar, onListo, onImportar }) {
   const notify = useNotify();
   const [modo, setModo] = useState("uno");
   const [escenario, setEscenario] = useState("OPERACION");
-  const [aeropuertos, setAeropuertos] = useState([]);
+  const { datos: aeropuertos } = useAeropuertos({ onError: (e) => notify("danger", e.message) });
+  const { cupoImportaciones } = useTareas();
+  const [omitirRepetidos, setOmitirRepetidos] = useState(true);
   const [clientes, setClientes] = useState([]);
   const [codCliente, setCodCliente] = useState(null);
   const [codClienteSim, setCodClienteSim] = useState("");
@@ -168,16 +173,15 @@ function RegistrarPedidosModal({ onCerrar, onListo, onImportar }) {
   const ahora = Date.now();
   const [fecha, setFecha] = useState(toInputDate(ahora));
   const [hora, setHora] = useState(toInputTime(ahora));
-  const [archivo, setArchivo] = useState(null);
+  const [archivos, setArchivos] = useState([]);
   const [desde, setDesde] = useState({ fecha: "", hora: "" });
   const [hasta, setHasta] = useState({ fecha: "", hora: "" });
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    listarTodosLosAeropuertos().then(setAeropuertos).catch((e) => notify("danger", e.message));
     listarClientes(0, TAMANIO_CATALOGO).then(setClientes).catch(() => {});
-  }, [notify]);
+  }, []);
 
   const opcionesAeropuertos = useMemo(() => aeropuertos.map((a) => ({ value: a.codigo, label: `${a.codigo} · ${a.ciudad}`, detalle: a.esSede ? "Sede" : a.pais })), [aeropuertos]);
   const opcionesClientes = useMemo(() => clientes.map((c) => ({ value: c.codigo, label: `${c.codigo} · ${c.nombres} ${c.apellidos ?? ""}`.trim(), detalle: c.correo })), [clientes]);
@@ -207,13 +211,14 @@ function RegistrarPedidosModal({ onCerrar, onListo, onImportar }) {
   };
 
   const importar = () => {
-    if (!archivo) return setError("Elige un archivo.");
+    if (!archivos.length) return setError("Elige al menos un archivo.");
     const inicio = desde.fecha ? fromInputs(desde.fecha, desde.hora || "00:00") : null;
     const fin = hasta.fecha ? fromInputs(hasta.fecha, hasta.hora || "23:59") : null;
     if (inicio && fin && fin < inicio) return setError("El fin del rango es anterior al inicio.");
-    onImportar(archivo, {
+    onImportar(archivos, {
       tipoArchivo: TIPO_ARCHIVO.PEDIDOS,
-      tipoEscenario: escenario,
+      tipoEscenario: "SIMULACION",
+      omitirRepetidos,
       fechaHoraInicio: inicio ? toServerDateTime(inicio) : null,
       fechaHoraFin: fin ? toServerDateTime(fin) : null,
     });
@@ -229,13 +234,15 @@ function RegistrarPedidosModal({ onCerrar, onListo, onImportar }) {
       pie={<>
         <button type="button" className="boton boton--fantasma" onClick={onCerrar} disabled={enviando}>Cancelar</button>
         <button type="button" className="boton boton--primario" disabled={enviando} onClick={() => (modo === "uno" ? registrarUno() : importar())}>
-          {modo === "uno" ? (enviando ? "Registrando..." : "Registrar pedido") : "Importar archivo"}
+          {modo === "uno" ? (enviando ? "Registrando..." : "Registrar pedido") : archivos.length > 1 ? `Importar ${archivos.length} archivos` : "Importar archivo"}
         </button>
       </>}
     >
       <div className="modal2__fila">
-        <Segmentado nombre="Escenario" opciones={[{ value: "OPERACION", label: "Operación" }, { value: "SIMULACION", label: "Simulación" }]} value={escenario} onChange={(v) => { setEscenario(v); setError(null); }} />
-        <Segmentado nombre="Modo" opciones={[{ value: "uno", label: "Un pedido" }, { value: "archivo", label: "Archivo" }]} value={modo} onChange={(v) => { setModo(v); setError(null); }} />
+        <Segmentado nombre="Escenario" opciones={[{ value: "OPERACION", label: "Operación" }, { value: "SIMULACION", label: "Simulación" }]} value={escenario}
+          onChange={(v) => { setEscenario(v); setError(null); if (v === "OPERACION") setModo("uno"); }} />
+        {/* Por archivo solo se cargan pedidos de simulación; los de operación se registran uno a uno */}
+        {!esOperacion && <Segmentado nombre="Modo" opciones={[{ value: "uno", label: "Un pedido" }, { value: "archivo", label: "Archivo" }]} value={modo} onChange={(v) => { setModo(v); setError(null); }} />}
       </div>
 
       {modo === "uno" ? (
@@ -270,12 +277,12 @@ function RegistrarPedidosModal({ onCerrar, onListo, onImportar }) {
       ) : (
         <>
           <ZonaArchivo
-            archivo={archivo}
-            onArchivo={setArchivo}
-            ayuda={esOperacion
-              ? "Una línea por pedido: AAAAMMDD-HH-MM-DEST-CANT-CLIENTE (hora local del destino). Se omiten los pedidos de clientes que no existen."
-              : "Una línea por pedido: NNNNNNNNN-AAAAMMDD-HH-MM-DEST-CANT-CLIENTE (hora local del destino). El cliente es un código de 7 dígitos."}
+            archivos={archivos}
+            onArchivos={setArchivos}
+            max={cupoImportaciones}
+            ayuda="Pedidos de simulación. Una línea por pedido: NNNNNNNNN-AAAAMMDD-HH-MM-DEST-CANT-CLIENTE (hora local del destino). El cliente es un código de 7 dígitos."
           />
+          <Interruptor etiqueta="Omitir repetidos" descripcion="Salta los pedidos cuyo código ya existe en simulación (o se repite en el archivo). Si lo apagas, un repetido cancela la importación." activo={omitirRepetidos} onChange={setOmitirRepetidos} />
           <span className="modal2__subtitulo">Solo pedidos generados en este rango ({zonaLarga()})</span>
           <div className="campos">
             <Campo opc label="Desde"><input type="date" value={desde.fecha} onChange={(e) => setDesde({ ...desde, fecha: e.target.value })} /></Campo>

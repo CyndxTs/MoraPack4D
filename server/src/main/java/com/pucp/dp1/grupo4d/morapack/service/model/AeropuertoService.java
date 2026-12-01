@@ -76,6 +76,20 @@ public class AeropuertoService {
         return new GenericResponse(true, String.format("Sedes actualizadas: %s.", String.join(", ", limpios)));
     }
 
+    // Marca o desmarca un solo aeropuerto como sede (diff). Debe quedar al menos una sede.
+    @Transactional
+    public GenericResponse cambiarSede(String codigo, boolean esSede) {
+        String cod = codigo.trim().toUpperCase();
+        AeropuertoEntity aeropuerto = this.findByCodigo(cod).orElseThrow(() -> new G4DException(String.format("El aeropuerto ('%s') no existe.", cod)));
+        if (Boolean.valueOf(esSede).equals(aeropuerto.getEsSede())) {
+            return new GenericResponse(true, esSede ? String.format("%s ya era sede.", cod) : String.format("%s ya no era sede.", cod));
+        }
+        if (!esSede && this.findAllByEsSede(true).size() <= 1) throw new G4DException("Debe haber al menos una sede.");
+        aeropuerto.setEsSede(esSede);
+        this.save(aeropuerto);
+        return new GenericResponse(true, esSede ? String.format("%s ahora es sede.", cod) : String.format("%s dejó de ser sede.", cod));
+    }
+
     public List<AeropuertoEntity> findAll() {
         return aeropuertoRepository.findAll();
     }
@@ -176,6 +190,10 @@ public class AeropuertoService {
     // Formato del profesor: encabezado de 2 líneas, luego bloques "<Continente>." seguidos de filas
     // "NN  CODIGO  CIUDAD  PAIS  ALIAS  GMT  CAPACIDAD  Latitude: ...  Longitude: ..."
     public void importar(String idTransaccion, Path archivo) {
+        this.importar(idTransaccion, archivo, true);
+    }
+
+    public void importar(String idTransaccion, Path archivo, boolean omitirRepetidos) {
         String progressDestination = String.format("/topic/importation-%s", idTransaccion), statusDestination = String.format("/topic/importation-status-%s", idTransaccion);
         try {
             System.out.printf(">> Importando aeropuertos desde '%s'..%n", archivo.getFileName());
@@ -203,8 +221,14 @@ public class AeropuertoService {
                         if(esSede) linea = linea.substring(0, linea.length() - 4).trim();
                         String[] partes = linea.split("\\s{2,}");
                         String codigo = partes[1].trim();
-                        if(!codigosDelArchivo.add(codigo)) throw new G4DException(String.format("El aeropuerto '%s' está repetido en el archivo (línea #%d).", codigo, lProcesadas + 1));
-                        if(!this.existsByCodigo(codigo)) {
+                        boolean repetidoEnArchivo = !codigosDelArchivo.add(codigo);
+                        boolean repetido = repetidoEnArchivo || this.existsByCodigo(codigo);
+                        if(repetido && !omitirRepetidos) {
+                            throw new G4DException(repetidoEnArchivo
+                                    ? String.format("El aeropuerto '%s' está repetido en el archivo (línea #%d). Activa \"Omitir repetidos\" para saltarlo.", codigo, lProcesadas + 1)
+                                    : String.format("El aeropuerto '%s' ya existe (línea #%d). Activa \"Omitir repetidos\" para saltarlo.", codigo, lProcesadas + 1));
+                        }
+                        if(!repetido) {
                             AeropuertoEntity aeropuerto = new AeropuertoEntity();
                             aeropuerto.setCodigo(codigo);
                             aeropuerto.setCiudad(partes[2].trim());
@@ -240,7 +264,8 @@ public class AeropuertoService {
             }
             if (omitidos > 0) System.out.printf("[*] AEROPUERTOS OMITIDOS POR CODIGO REPETIDO: '%d'%n", omitidos);
             br.close();
-            communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.DETENIDO, EstadoFinalizacion.EXITOSO));
+            String detalle = (omitidos > 0) ? String.format("Se importaron %d aeropuertos. Se omitieron %d repetidos.", aeropuertos.size(), omitidos) : String.format("Se importaron %d aeropuertos.", aeropuertos.size());
+            communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.DETENIDO, EstadoFinalizacion.EXITOSO, detalle));
         } catch (ArrayIndexOutOfBoundsException | NumberFormatException e) {
             throw new G4DException(String.format("El archivo '%s' no sigue el formato esperado.", archivo.getFileName()));
         } catch (IOException e) {

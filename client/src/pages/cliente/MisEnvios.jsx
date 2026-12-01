@@ -4,11 +4,11 @@ import ScenarioWorkspace from "../../scenario/ScenarioWorkspace";
 import { ControlRow, ControlsDropdown } from "../../scenario/MapOverlays";
 import { aeropuertosDesdeCatalogo, aplicarSolucion, crearEscenarioVacio } from "../../scenario/buildScenario";
 import { useClock } from "../../scenario/useClock";
-import { Confirmacion, Etiqueta, Segmentado } from "../../components/Gestion/Gestion";
-import { useAuth } from "../../auth/AuthContext";
+import { BotonRecargar, Confirmacion, Etiqueta, Segmentado } from "../../components/Gestion/Gestion";
 import { useNotify } from "../../notifications/NotificationContext";
-import { suscribir } from "../../realtime/stompClient";
-import { cancelarMiPedido, listarAeropuertosCliente, listarMisPedidos, obtenerMiOperacion } from "../../api/cliente";
+import { useTareas } from "../../tareas/TareasContext";
+import { cancelarMiPedido } from "../../api/cliente";
+import { cargarAeropuertos, cargarOperacion, cargarPedidos, recargarTodo, useDatosCliente } from "./datosCliente";
 import { formatFecha, parseServerDateTime } from "../../utils/fechas";
 import { zonaCorta } from "../../utils/zona";
 import { ES_ACTIVO, estadoDePedido } from "./estadoPedido";
@@ -16,64 +16,64 @@ import "./cliente.scss";
 
 const VISTAS = [{ value: "activos", label: "En curso" }, { value: "todos", label: "Todos" }];
 
-// Mis envíos: la operación en el mapa recortada a los pedidos del cliente + su lista con estado y cancelación
+const TAREA_CARGA = {
+  CARGANDO: [{ titulo: "Cargando tus envíos…", detalle: "Estamos preparando el mapa de tus pedidos. Puedes seguir navegando.", estado: "cargando" }, null],
+  LISTA: [{ titulo: "Envíos actualizados", detalle: "Tus pedidos ya están en el mapa.", estado: "ok" }, 1500],
+  SIN_DATOS: [{ titulo: "Aún no hay vuelos planificados", detalle: "Tus pedidos aparecerán en el mapa cuando se planifiquen.", estado: "aviso" }, 5000],
+  ERROR: [{ titulo: "No se pudieron cargar tus envíos", detalle: "Intenta de nuevo en unos minutos.", estado: "error" }, 6000],
+};
+
+// Mis envíos: la operación en el mapa recortada a los pedidos del cliente + su lista con estado y cancelación.
+// Los datos vienen de datosCliente (compartidos): volver a esta pantalla no repite peticiones.
 export default function MisEnvios() {
-  const { usuario } = useAuth();
   const notify = useNotify();
+  const { ponerTarea, quitarTarea } = useTareas();
+  const { aeropuertos, operacion, pedidos: pedidosCargados, actualizando, esperaHasta } = useDatosCliente();
   const { state } = useLocation();
   const [escenario, setEscenario] = useState(() => crearEscenarioVacio());
-  const [pedidos, setPedidos] = useState([]);
-  const [cargando, setCargando] = useState(true);
   const [vista, setVista] = useState("activos");
   const [porCancelar, setPorCancelar] = useState(null);
   const [cancelando, setCancelando] = useState(false);
   const [nuevo, setNuevo] = useState(state?.nuevo ?? null);
   const ahoraReal = useCallback(() => Date.now(), []);
   const nowMs = useClock(ahoraReal, true, 1000);
+  const pedidos = pedidosCargados ?? [];
+  const cargando = pedidosCargados === null;
+  const estadoCarga = operacion?.estado ?? "CARGANDO";
 
-  const cargarPedidos = useCallback(async () => {
-    try {
-      const { pedidos: lista } = await listarMisPedidos();
-      setPedidos(lista);
-    } catch (e) {
-      notify("danger", e.message);
-    } finally {
-      setCargando(false);
-    }
+  const refrescarPedidos = useCallback((forzar = true) => {
+    cargarPedidos({ forzar }).catch((e) => notify("danger", e.message));
   }, [notify]);
 
-  const recibirSolucion = useCallback((solucion) => {
-    if (solucion) setEscenario((prev) => aplicarSolucion(prev, solucion, Date.now()));
-  }, []);
-
-  // Catálogo + operación actual + pedidos
+  // Al entrar: lo que ya se tenga se reutiliza; tras crear un pedido la lista se pide de nuevo
   useEffect(() => {
-    let vivo = true;
-    (async () => {
-      try {
-        const aeropuertos = await listarAeropuertosCliente();
-        if (!vivo) return;
-        setEscenario((prev) => ({ ...prev, airports: { ...aeropuertosDesdeCatalogo(aeropuertos), ...prev.airports } }));
-        const actual = await obtenerMiOperacion();
-        if (vivo) recibirSolucion(actual);
-      } catch (e) {
-        notify("danger", e.message);
-      }
-    })();
-    cargarPedidos();
-    return () => { vivo = false; };
-  }, [notify, recibirSolucion, cargarPedidos]);
+    cargarAeropuertos().catch((e) => notify("danger", e.message));
+    cargarOperacion().catch(() => {});
+    refrescarPedidos(!!state?.nuevo);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // En vivo: cada replanificación trae solo la parte del cliente
+  // Catálogo y solución -> escenario del mapa
   useEffect(() => {
-    if (!usuario?.codigo) return undefined;
-    const off = suscribir(`/topic/cliente/${usuario.codigo}/operacion`, (payload) => {
-      recibirSolucion(payload?.solucion ?? payload);
-      cargarPedidos();
-    });
-    const t = setInterval(cargarPedidos, 60000);
-    return () => { off(); clearInterval(t); };
-  }, [usuario?.codigo, recibirSolucion, cargarPedidos]);
+    if (aeropuertos) setEscenario((prev) => ({ ...prev, airports: { ...aeropuertosDesdeCatalogo(aeropuertos), ...prev.airports } }));
+  }, [aeropuertos]);
+  useEffect(() => {
+    if (operacion?.solucion) setEscenario((prev) => aplicarSolucion(prev, operacion.solucion, operacion.recibidaEn ?? Date.now()));
+  }, [operacion]);
+
+  // La carga se muestra en el panel global de tareas
+  useEffect(() => {
+    const [datos, quitarEnMs] = TAREA_CARGA[estadoCarga] ?? TAREA_CARGA.CARGANDO;
+    ponerTarea("envios", datos, quitarEnMs);
+  }, [estadoCarga, ponerTarea]);
+  useEffect(() => () => quitarTarea("envios"), [quitarTarea]);
+
+  // Recargar (⟳): la única forma de traer cambios, además de recargar la página o volver a iniciar sesión
+  const enEspera = actualizando || nowMs < esperaHasta;
+  const onRecargar = () => {
+    const peticion = recargarTodo();
+    if (!peticion) return; // clic repetido: ya se está recargando o se recargó hace un momento
+    peticion.catch((e) => notify("danger", e.message));
+  };
 
   useEffect(() => {
     if (!nuevo) return undefined;
@@ -91,7 +91,7 @@ export default function MisEnvios() {
       await cancelarMiPedido(porCancelar.codigo);
       notify("success", `Pedido ${porCancelar.codigo} cancelado.`);
       setPorCancelar(null);
-      cargarPedidos();
+      refrescarPedidos(true);
     } catch (e) {
       notify("danger", e.message);
     } finally {
@@ -105,8 +105,10 @@ export default function MisEnvios() {
         <header className="mis-envios__cabecera">
           <div>
             <h1>Mis envíos</h1>
-            <p>Horas en {zonaCorta()}. Se actualiza solo cuando cambia la planificación.</p>
+            <p>Horas en {zonaCorta()}. Usa el botón de recargar para ver los últimos cambios.</p>
           </div>
+          <BotonRecargar onClick={onRecargar} cargando={actualizando} etiqueta={enEspera && !actualizando ? "Recargado hace un momento" : "Recargar mis envíos"}
+            className={enEspera && !actualizando ? "is-en-espera" : ""} />
         </header>
 
         <div className="mis-envios__resumen">

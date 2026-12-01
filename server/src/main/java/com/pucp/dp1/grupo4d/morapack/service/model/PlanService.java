@@ -152,6 +152,15 @@ public class PlanService {
     }
 
     public void importar(String idTransaccion, Path archivo) {
+        this.importar(idTransaccion, archivo, true);
+    }
+
+    // Un plan es repetido si ya hay otro con el mismo origen, destino y hora de salida (la capacidad no cuenta)
+    private static String claveDePlan(String codOrigen, String codDestino, Object horaSalida) {
+        return codOrigen + "|" + codDestino + "|" + horaSalida;
+    }
+
+    public void importar(String idTransaccion, Path archivo, boolean omitirRepetidos) {
         String progressDestination = String.format("/topic/importation-%s", idTransaccion), statusDestination = String.format("/topic/importation-status-%s", idTransaccion);
         try {
             System.out.printf(">> Importando planes de vuelo desde '%s'..%n", archivo.getFileName());
@@ -164,6 +173,9 @@ public class PlanService {
             int lProcesadas = 0;
             communicationService.enviar(progressDestination, new ProgressPayload("Cargando recursos de importación", 3, 3));
             List<PlanEntity> planes = new ArrayList<>();
+            java.util.Set<String> clavesExistentes = new java.util.HashSet<>();
+            planRepository.findAllClavesDeRuta().forEach(f -> clavesExistentes.add(claveDePlan((String) f[0], (String) f[1], f[2])));
+            int omitidos = 0, importados = 0;
             String linea;
             if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, new ProgressPayload("Leyendo archivo", lProcesadas, lTotales));
             communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.INICIADO));
@@ -189,7 +201,17 @@ public class PlanService {
                             plan.setHoraLlegada(G4DUtility.Convertor.toUTC(horaLlegadaLocal, destino.getHusoHorario()));
                             plan.setDuracion(G4DUtility.Calculator.getElapsedHours(plan.getHoraSalida(), plan.getHoraLlegada()));
                             plan.setCapacidad(capacidad);
-                            planes.add(plan);
+                            // La clave incluye lo ya leído del archivo: así también se detectan repetidos dentro de él
+                            if (!clavesExistentes.add(claveDePlan(codOrigen, codDestino, plan.getHoraSalida()))) {
+                                if (!omitirRepetidos) {
+                                    throw new G4DException(String.format("El plan %s → %s de las %s ya existe (línea #%d). Activa \"Omitir repetidos\" para saltarlo.",
+                                            codOrigen, codDestino, partes[2], lProcesadas + 1));
+                                }
+                                omitidos++;
+                            } else {
+                                planes.add(plan);
+                                importados++;
+                            }
                         } else throw new G4DException(String.format("Destino '%s' inválido en línea #%d", codDestino, lProcesadas + 1));
                     } else throw new G4DException(String.format("Origen '%s' inválido en línea #%d", codOrigen, lProcesadas + 1));
                 }
@@ -208,7 +230,9 @@ public class PlanService {
             }
             poolAeropuertos.clear();
             br.close();
-            communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.DETENIDO, EstadoFinalizacion.EXITOSO));
+            if (omitidos > 0) System.out.printf("[*] PLANES OMITIDOS POR REPETIDOS: '%d'%n", omitidos);
+            String detalle = (omitidos > 0) ? String.format("Se importaron %d planes. Se omitieron %d repetidos.", importados, omitidos) : String.format("Se importaron %d planes.", importados);
+            communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.DETENIDO, EstadoFinalizacion.EXITOSO, detalle));
         } catch (ArrayIndexOutOfBoundsException | NoSuchElementException e) {
             throw new G4DException(String.format("El archivo '%s' no sigue el formato esperado.", archivo.getFileName()));
         } catch (IOException e) {

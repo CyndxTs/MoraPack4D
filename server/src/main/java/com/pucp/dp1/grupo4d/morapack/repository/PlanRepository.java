@@ -18,6 +18,10 @@ import java.util.Optional;
 
 @Repository
 public interface PlanRepository extends JpaRepository<PlanEntity, Integer> {
+    // [codOrigen, codDestino, horaSalida (UTC)] de todos los planes: para detectar planes repetidos al importar
+    @Query("SELECT o.codigo, d.codigo, p.horaSalida FROM PlanEntity p JOIN p.origen o JOIN p.destino d")
+    List<Object[]> findAllClavesDeRuta();
+
     Optional<PlanEntity> findByCodigo(String codigo);
 
     // Catálogo completo para el algoritmo en UNA consulta: planes + aeropuertos + eventos

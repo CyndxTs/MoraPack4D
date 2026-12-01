@@ -34,6 +34,11 @@ public class G4DExceptionHandler {
         return ResponseEntity.badRequest().body(new GenericResponse(false, e.getMessage()));
     }
 
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ResponseEntity<GenericResponse> handleException(org.springframework.web.multipart.MaxUploadSizeExceededException e) {
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(new GenericResponse(false, "El archivo supera el máximo de 200 MB."));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<GenericResponse> handleException(Exception e) {
         log.error(String.format("G4D - ERROR: %s", e.getMessage()), e);

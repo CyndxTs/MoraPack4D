@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  BarraFiltros, Campo, Etiqueta, IconoMas, Modal, PaginaGestion, Paginador, Segmentado, Selector, Tabla, ZonaArchivo,
+  BarraFiltros, Campo, Etiqueta, IconoMas, Interruptor, Modal, PaginaGestion, Paginador, Segmentado, Selector, Tabla, ZonaArchivo,
 } from "../../../components/Gestion/Gestion";
-import { buscarPlanesPagina, listarEventosPagina, listarTodosLosAeropuertos } from "../../../api/catalogos";
+import { buscarPlanesPagina, listarEventosPagina, useAeropuertos } from "../../../api/catalogos";
+import { useTareas } from "../../../tareas/TareasContext";
 import { invalidarPaginado, usePaginado } from "../../../paginacion/usePaginado";
 import { useImportaciones } from "../../../importaciones/ImportacionesContext";
 import { registrarEvento, registrarPlan, TIPO_ARCHIVO } from "../../../api/importacion";
@@ -40,14 +41,13 @@ const VACIOS = { texto: "", origen: "", destino: "", orden: "asc" };
 function PlanesTab({ pestanas }) {
   const notify = useNotify();
   const { iniciar } = useImportaciones();
-  const [aeropuertos, setAeropuertos] = useState([]);
+  const { datos: aeropuertos } = useAeropuertos();
   const [filtros, setFiltros] = useState(VACIOS);
   const [aplicados, setAplicados] = useState(VACIOS);
   const [texto, setTexto] = useState("");
   const [panel, setPanel] = useState(false);
   const [modal, setModal] = useState(false);
 
-  useEffect(() => { listarTodosLosAeropuertos().then(setAeropuertos).catch(() => {}); }, []);
   // La búsqueda se manda al server cuando se deja de escribir
   useEffect(() => {
     const t = setTimeout(() => setTexto(filtros.texto.trim().toUpperCase()), 350);
@@ -55,7 +55,7 @@ function PlanesTab({ pestanas }) {
   }, [filtros.texto]);
 
   const consulta = { texto: texto || null, codOrigen: aplicados.origen || null, codDestino: aplicados.destino || null, orden: aplicados.orden };
-  const { filas: visibles, pagina, setPagina, hayMas, totalPaginas, total, cargando } = usePaginado({
+  const { filas: visibles, pagina, setPagina, hayMas, totalPaginas, total, cargando, recargar } = usePaginado({
     recurso: "planes",
     filtros: consulta,
     cargarBloque: (pag, tam) => buscarPlanesPagina(consulta, pag, tam),
@@ -86,6 +86,8 @@ function PlanesTab({ pestanas }) {
       pestanas={pestanas}
       titulo="Planes de vuelo"
       descripcion="Vuelos diarios de Aerolínea PACK entre aeropuertos de la red."
+      onRecargar={recargar}
+      recargando={cargando}
       acciones={<button type="button" className="boton boton--primario" onClick={() => setModal(true)}><IconoMas /> Registrar planes</button>}
     >
       <BarraFiltros
@@ -122,9 +124,9 @@ function PlanesTab({ pestanas }) {
         <RegistrarPlanesModal
           onCerrar={() => setModal(false)}
           onListo={() => { setModal(false); invalidarPaginado("planes"); }}
-          onImportar={(archivo) => {
+          onImportar={(archivos, omitirRepetidos) => {
             setModal(false);
-            iniciar({ archivo, request: { tipoArchivo: TIPO_ARCHIVO.PLANES }, tipo: "PLANES" }).catch((e) => notify("danger", e.message));
+            archivos.forEach((archivo) => iniciar({ archivo, request: { tipoArchivo: TIPO_ARCHIVO.PLANES, omitirRepetidos }, tipo: "PLANES" }).catch((e) => notify("danger", e.message)));
           }}
         />
       )}
@@ -135,17 +137,18 @@ function PlanesTab({ pestanas }) {
 function RegistrarPlanesModal({ onCerrar, onListo, onImportar }) {
   const notify = useNotify();
   const [modo, setModo] = useState("uno");
-  const [aeropuertos, setAeropuertos] = useState([]);
+  const { datos: aeropuertos } = useAeropuertos({ onError: (e) => notify("danger", e.message) });
+  const { cupoImportaciones } = useTareas();
+  const [omitirRepetidos, setOmitirRepetidos] = useState(true);
   const [origen, setOrigen] = useState(null);
   const [destino, setDestino] = useState(null);
   const [salida, setSalida] = useState("");
   const [llegada, setLlegada] = useState("");
   const [capacidad, setCapacidad] = useState("");
-  const [archivo, setArchivo] = useState(null);
+  const [archivos, setArchivos] = useState([]);
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState(null);
 
-  useEffect(() => { listarTodosLosAeropuertos().then(setAeropuertos).catch((e) => notify("danger", e.message)); }, [notify]);
   const opciones = useMemo(() => aeropuertos.map((a) => ({ value: a.codigo, label: `${a.codigo} · ${a.ciudad}`, detalle: a.pais })), [aeropuertos]);
   const ao = aeropuertos.find((a) => a.codigo === origen);
   const ad = aeropuertos.find((a) => a.codigo === destino);
@@ -173,8 +176,8 @@ function RegistrarPlanesModal({ onCerrar, onListo, onImportar }) {
     <Modal titulo="Registrar planes de vuelo" descripcion="Un plan a la vez o un archivo completo." onCerrar={onCerrar} bloqueado={enviando} ancho="ancho"
       pie={<>
         <button type="button" className="boton boton--fantasma" onClick={onCerrar} disabled={enviando}>Cancelar</button>
-        <button type="button" className="boton boton--primario" disabled={enviando} onClick={() => (modo === "uno" ? registrar() : (archivo ? onImportar(archivo) : setError("Elige un archivo.")))}>
-          {modo === "uno" ? (enviando ? "Registrando..." : "Registrar plan") : "Importar archivo"}
+        <button type="button" className="boton boton--primario" disabled={enviando} onClick={() => (modo === "uno" ? registrar() : (archivos.length ? onImportar(archivos, omitirRepetidos) : setError("Elige al menos un archivo.")))}>
+          {modo === "uno" ? (enviando ? "Registrando..." : "Registrar plan") : archivos.length > 1 ? `Importar ${archivos.length} archivos` : "Importar archivo"}
         </button>
       </>}>
       <Segmentado nombre="Modo" opciones={[{ value: "uno", label: "Un plan" }, { value: "archivo", label: "Archivo" }]} value={modo} onChange={(v) => { setModo(v); setError(null); }} />
@@ -187,7 +190,10 @@ function RegistrarPlanesModal({ onCerrar, onListo, onImportar }) {
           <Campo req label="Capacidad (paquetes)"><input inputMode="numeric" value={capacidad} onChange={(e) => /^\d*$/.test(e.target.value) && setCapacidad(e.target.value)} /></Campo>
         </div>
       ) : (
-        <ZonaArchivo archivo={archivo} onArchivo={setArchivo} ayuda="Una línea por plan: ORIG-DEST-HH:MM-HH:MM-CAPACIDAD (horas locales de cada aeropuerto). Los planes repetidos se omiten." />
+        <>
+          <ZonaArchivo archivos={archivos} onArchivos={setArchivos} max={cupoImportaciones} ayuda="Una línea por plan: ORIG-DEST-HH:MM-HH:MM-CAPACIDAD (horas locales de cada aeropuerto)." />
+          <Interruptor etiqueta="Omitir repetidos" descripcion="Salta los planes con el mismo origen, destino y hora de salida que otro (la capacidad no cuenta). Si lo apagas, un repetido cancela la importación." activo={omitirRepetidos} onChange={setOmitirRepetidos} />
+        </>
       )}
       {error && <p className="modal2__error" role="alert">{error}</p>}
     </Modal>
@@ -198,7 +204,7 @@ function EventosTab({ pestanas }) {
   const notify = useNotify();
   const { iniciar } = useImportaciones();
   const [modal, setModal] = useState(false);
-  const { filas: eventos, pagina, setPagina, hayMas, totalPaginas, cargando } = usePaginado({
+  const { filas: eventos, pagina, setPagina, hayMas, totalPaginas, cargando, recargar } = usePaginado({
     recurso: "eventos",
     filtros: {},
     cargarBloque: (pag, tam) => listarEventosPagina(pag, tam),
@@ -222,6 +228,8 @@ function EventosTab({ pestanas }) {
       pestanas={pestanas}
       titulo="Eventos sobre vuelos"
       descripcion="Cancelaciones, reprogramaciones y reajustes de capacidad de vuelos concretos."
+      onRecargar={recargar}
+      recargando={cargando}
       acciones={<button type="button" className="boton boton--primario" onClick={() => setModal(true)}><IconoMas /> Registrar eventos</button>}
     >
       <Tabla columnas={columnas} filas={eventos} cargando={cargando} vacio="Aún no hay eventos registrados." />
@@ -231,9 +239,9 @@ function EventosTab({ pestanas }) {
         <RegistrarEventosModal
           onCerrar={() => setModal(false)}
           onListo={() => { setModal(false); invalidarPaginado("eventos"); invalidarPaginado("planes"); }}
-          onImportar={(archivo, extra) => {
+          onImportar={(archivos, extra) => {
             setModal(false);
-            iniciar({ archivo, request: { tipoArchivo: TIPO_ARCHIVO.EVENTOS, ...extra }, tipo: "EVENTOS" }).catch((e) => notify("danger", e.message));
+            archivos.forEach((archivo) => iniciar({ archivo, request: { tipoArchivo: TIPO_ARCHIVO.EVENTOS, ...extra }, tipo: "EVENTOS" }).catch((e) => notify("danger", e.message)));
           }}
         />
       )}
@@ -265,17 +273,17 @@ function RegistrarEventosModal({ onCerrar, onListo, onImportar }) {
   const [fecha, setFecha] = useState(toInputDate(Date.now()));
   const [nueva, setNueva] = useState({ fs: "", hs: "", fl: "", hl: "" });
   const [capacidad, setCapacidad] = useState("");
-  const [archivo, setArchivo] = useState(null);
+  const [archivos, setArchivos] = useState([]);
+  const { cupoImportaciones } = useTareas();
   const [mes, setMes] = useState(hoy.getMonth() + 1);
   const [anio, setAnio] = useState(hoy.getFullYear());
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState(null);
 
   // Se elige la ruta y solo se piden al server los planes de esa ruta (no todo el catálogo)
-  const [aeropuertos, setAeropuertos] = useState([]);
+  const { datos: aeropuertos } = useAeropuertos({ onError: (e) => notify("danger", e.message) });
   const [origen, setOrigen] = useState(null);
   const [destino, setDestino] = useState(null);
-  useEffect(() => { listarTodosLosAeropuertos().then(setAeropuertos).catch((e) => notify("danger", e.message)); }, [notify]);
   useEffect(() => {
     setCodPlan(null);
     if (!origen || !destino) { setPlanes([]); return undefined; }
@@ -320,9 +328,9 @@ function RegistrarEventosModal({ onCerrar, onListo, onImportar }) {
   };
 
   const importar = () => {
-    if (!archivo) return setError("Elige un archivo.");
+    if (!archivos.length) return setError("Elige al menos un archivo.");
     if (!(mes >= 1 && mes <= 12) || !(anio >= 2000 && anio <= 2100)) return setError("Mes o año inválido.");
-    onImportar(archivo, { mes: Number(mes), anio: Number(anio), tipoEscenario: escenario });
+    onImportar(archivos, { mes: Number(mes), anio: Number(anio), tipoEscenario: escenario });
   };
 
   return (
@@ -370,7 +378,7 @@ function RegistrarEventosModal({ onCerrar, onListo, onImportar }) {
         </div>
       ) : (
         <>
-          <ZonaArchivo archivo={archivo} onArchivo={setArchivo}
+          <ZonaArchivo archivos={archivos} onArchivos={setArchivos} max={cupoImportaciones}
             ayuda="Una línea por evento: DD-ORIG-DEST-HH:MM-HH:MM-TIPO[-HH:MM-HH:MM | -CAPACIDAD] (horas locales). Si una línea es inválida se cancela toda la importación." />
           <div className="campos">
             <Campo req label="Mes de los días del archivo"><input type="number" min={1} max={12} value={mes} onChange={(e) => setMes(e.target.value)} /></Campo>

@@ -15,11 +15,17 @@ export const detenerSimulacion = (idTransaccion) => post("/simulation-stop", { i
 export const replanificarOperacion = (parametros = null) =>
   post("/operation-replanificate", { fechaHoraActual: toServerDateTime(Date.now()), almacenarParametrizacion: false, parametros });
 
-// Última solución de la operación en el server (null si aún no hay ninguna)
+// Operación vigente: { solucion, estado: CARGANDO | LISTA | SIN_DATOS | ERROR, version, replanificando }.
+// Si el server se reinició la reconstruye desde la BD (CARGANDO) y la envía luego por /topic/operation.
 export async function obtenerOperacionActual() {
   const response = await http.post("/operation-current");
-  if (response.status === 204 || !response.data) return null;
-  return response.data.solucion ?? null;
+  const data = response.status === 204 ? null : response.data;
+  return {
+    solucion: data?.solucion ?? null,
+    estado: data?.estado ?? (data?.solucion ? "LISTA" : "SIN_DATOS"),
+    version: data?.version ?? 0,
+    replanificando: !!data?.replanificando,
+  };
 }
 
 export const purgarOperacion = () => post("/operation-purge");
@@ -57,6 +63,13 @@ export async function enviarReportePorCorreo(nombre, correo) {
 
 // Simulación en curso o terminada (para retomarla al volver a su pestaña)
 export const obtenerEstadoSimulacion = (idTransaccion) => post("/simulation-state", { idTransaccion });
+
+// El usuario quitó la simulación de su panel: el server ya no la devuelve al volver a iniciar sesión
+export const olvidarSimulacion = (idTransaccion) => post("/simulation-forget", { idTransaccion });
+
+// ---------- Tareas del usuario (panel global) ----------
+// { tareas: [{ id, tipo: IMPORTACION | SIMULACION, estado, nombre?, subtipo?, meta?, reporte? }], maxImportaciones, maxSimulaciones }
+export const listarTareas = () => post("/task-list");
 
 export async function previsualizarReporte(archivo) {
   const { data } = await http.post("/exportation-preview", archivo, { responseType: "text" });

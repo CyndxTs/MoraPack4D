@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Campo, Interruptor, PaginaGestion } from "../../components/Gestion/Gestion";
 import { obtenerParametros, probarCorreo } from "../../api/catalogos";
 import { guardarParametros } from "../../api/importacion";
@@ -39,9 +39,16 @@ export default function Parametros() {
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState(null);
 
-  useEffect(() => {
-    obtenerParametros().then((r) => { setOriginal(r); setP(r); }).catch((e) => notify("danger", e.message));
+  const [cargando, setCargando] = useState(false);
+  // Se pide al entrar y con el botón de recargar (descarta lo no guardado)
+  const cargar = useCallback(() => {
+    setCargando(true);
+    return obtenerParametros()
+      .then((r) => { setOriginal(r); setP(r); setError(null); })
+      .catch((e) => notify("danger", e.message))
+      .finally(() => setCargando(false));
   }, [notify]);
+  useEffect(() => { cargar(); }, [cargar]);
 
   const cambios = useMemo(() => p && original && JSON.stringify(p) !== JSON.stringify(original), [p, original]);
   const set = (k) => (v) => setP((x) => ({ ...x, [k]: v }));
@@ -57,9 +64,18 @@ export default function Parametros() {
     setError(null);
     setGuardando(true);
     try {
-      await guardarParametros(p);
+      // Solo lo que este administrador cambió (diff contra lo que cargó): lo demás lo conserva el server tal como
+      // esté en la BD, aunque otro administrador lo haya cambiado mientras tanto
+      const diff = {};
+      Object.keys(p).forEach((k) => { if (JSON.stringify(p[k]) !== JSON.stringify(original[k])) diff[k] = p[k]; });
+      // Jackson puede leer dMin/iMax/... como dmin/imax/...: se mandan ambos nombres
+      ["dMin", "iMax", "kMin", "kMax", "nMax", "tMax"].forEach((k) => { if (k in diff) diff[k.toLowerCase()] = diff[k]; });
+      delete diff.codOrigenes;
+      await guardarParametros(diff);
       const r = await obtenerParametros();
       setOriginal(r); setP(r);
+      // El panel de salud lee esta preferencia antes de poder consultar la BD
+      try { localStorage.setItem("morapack.verificarSalud", r?.verificarSalud === false ? "0" : "1"); } catch { /* nada */ }
       notify("success", "Parámetros guardados.");
     } catch (e) {
       setError(e.message);
@@ -70,6 +86,7 @@ export default function Parametros() {
 
   return (
     <PaginaGestion titulo="Parámetros" descripcion="Valores con los que el server planifica la operación. La simulación parte de estos valores, pero cada simulación puede ajustarlos."
+      onRecargar={cargar} recargando={cargando}
       acciones={<BotonProbarCorreo />}>
       {!p ? <p className="tenue">Cargando parámetros...</p> : (
         <>
@@ -80,6 +97,7 @@ export default function Parametros() {
               <Interruptor etiqueta="Replanificar al registrar pedidos" descripcion="Al registrar o importar pedidos de operación se programa una replanificación." activo={p.replanificacionAutomatica} onChange={set("replanificacionAutomatica")} />
               <Interruptor etiqueta="Replanificar al registrar eventos" descripcion="Un evento de operación (cancelación, reprogramación, reajuste) replanifica de inmediato." activo={p.replanificarAlRegistrarEvento} onChange={set("replanificarAlRegistrarEvento")} />
               <Interruptor etiqueta="Purga automática" descripcion="Cada hora se borran los datos de operación que ya no se usan." activo={p.purgaAutomatica} onChange={set("purgaAutomatica")} />
+              <Interruptor etiqueta="Mostrar el estado del servidor al entrar" descripcion="Al abrir la web, el panel de tareas avisa mientras el servidor y la base de datos despiertan (útil en planes gratuitos)." activo={p.verificarSalud ?? true} onChange={set("verificarSalud")} />
               <div className="campos" style={{ marginTop: 12 }}>
                 {num("minutosEsperaReplanificacion", "Espera antes de replanificar (min)", "Desde el primer pedido nuevo. 0 = de inmediato.")}
                 {num("segundosUmbralReplanificacion", "Umbral de replanificación (s)", "Entre 120 y 240. Margen para lo que despega durante el cálculo.")}

@@ -61,4 +61,5 @@ export async function lanzarImportacionDeArchivo(archivo, request) {
   return idDeToken(data.token);
 }
 
-export const seguirImportacion = (id, onProgress) => esperarImportacion(id, onProgress, 45000);
+// 'silencioMs': cuánto esperar sin noticias del server antes de darla por perdida (en cola puede tardar)
+export const seguirImportacion = (id, onProgress, silencioMs = 45000) => esperarImportacion(id, onProgress, silencioMs);

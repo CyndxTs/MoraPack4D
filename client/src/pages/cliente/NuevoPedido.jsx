@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Campo, Selector } from "../../components/Gestion/Gestion";
 import { useNotify } from "../../notifications/NotificationContext";
-import { listarAeropuertosCliente, obtenerCondiciones, registrarMiPedido } from "../../api/cliente";
+import { obtenerCondiciones, registrarMiPedido } from "../../api/cliente";
+import { cargarAeropuertos } from "./datosCliente";
 import { formatFecha } from "../../utils/fechas";
 import { zonaCorta } from "../../utils/zona";
 import "./cliente.scss";
@@ -20,7 +21,7 @@ export default function NuevoPedido() {
 
   useEffect(() => {
     let vivo = true;
-    Promise.all([listarAeropuertosCliente(), obtenerCondiciones()])
+    Promise.all([cargarAeropuertos(), obtenerCondiciones()])
       .then(([a, c]) => { if (vivo) { setAeropuertos(a); setCondiciones(c); } })
       .catch((e) => notify("danger", e.message));
     return () => { vivo = false; };

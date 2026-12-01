@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   BarraFiltros, Campo, Confirmacion, Etiqueta, IconoMas, Modal, PaginaGestion, Paginador, Segmentado, Selector, Tabla,
 } from "../../components/Gestion/Gestion";
-import { cambiarEstadoUsuario, cambiarRolUsuario, crearUsuario, eliminarUsuario, filtrarUsuariosPagina, listarPaises } from "../../api/catalogos";
+import { cambiarEstadoUsuario, cambiarRolUsuario, crearUsuario, eliminarUsuario, filtrarUsuariosPagina, usePaises } from "../../api/catalogos";
 import { useAuth } from "../../auth/AuthContext";
 import { ETIQUETA_ROL, ROLES } from "../../auth/session";
 import { useNotify } from "../../notifications/NotificationContext";
@@ -63,6 +63,8 @@ export default function Usuarios() {
     <PaginaGestion
       titulo="Usuarios y roles"
       descripcion="Los clientes se registran solos. Aquí se crean trabajadores y administradores, y se cambian roles. Al cambiar de rol, el usuario recibe el siguiente código libre de su nuevo rol."
+      onRecargar={recargarTabla}
+      recargando={cargando}
       acciones={<button type="button" className="boton boton--primario" onClick={() => setModal("crear")}><IconoMas /> Crear usuario</button>}
     >
       <BarraFiltros
@@ -155,12 +157,11 @@ function CambiarRol({ usuario, onCerrar, onListo }) {
 
 function CrearUsuario({ onCerrar, onListo }) {
   const notify = useNotify();
-  const [paises, setPaises] = useState([]);
+  const { datos: paises } = usePaises();
   const [f, setF] = useState({ nombres: "", apellidos: "", correo: "", pais: null, rol: ROLES.TRABAJADOR, contrasenia: "", confirmacion: "" });
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState(null);
   const set = (k) => (e) => setF({ ...f, [k]: e?.target ? e.target.value : e });
-  useEffect(() => { listarPaises().then(setPaises).catch(() => {}); }, []);
   const opciones = useMemo(() => [...paises].sort((a, b) => a.nombre.localeCompare(b.nombre, "es")).map((p) => ({ value: p.nombre, label: p.nombre, detalle: p.continente })), [paises]);
 
   const crear = async () => {

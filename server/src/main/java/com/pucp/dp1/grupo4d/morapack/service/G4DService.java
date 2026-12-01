@@ -8,6 +8,14 @@ package com.pucp.dp1.grupo4d.morapack.service;
 
 import com.pucp.dp1.grupo4d.morapack.model.dto.PaisDTO;
 import com.pucp.dp1.grupo4d.morapack.security.SesionActual;
+import com.pucp.dp1.grupo4d.morapack.security.UsuarioPrincipal;
+import com.pucp.dp1.grupo4d.morapack.model.algorithm.Ruta;
+import com.pucp.dp1.grupo4d.morapack.model.algorithm.Vuelo;
+import com.pucp.dp1.grupo4d.morapack.model.enumeration.EstadoRuta;
+import com.pucp.dp1.grupo4d.morapack.model.enumeration.TipoUsuario;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import com.pucp.dp1.grupo4d.morapack.service.model.PaisService;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -47,6 +55,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -70,6 +82,14 @@ public class G4DService {
         // Simulación: fin del rango (la foto de pedidos se toma hasta aquí) y huso del usuario para el PDF
         public LocalDateTime finDeSimulacion;
         public Integer husoHorario;
+        // Dueño y datos para el panel de tareas del front (se recupera tras cerrar e iniciar sesión)
+        public String codUsuario;
+        public String nombre;
+        public String subtipo;
+        public boolean esArchivo = false;
+        public long inicioMs = System.currentTimeMillis();
+        // Simulación: fechas, multiplicador y salto pedidos + realInicioMs (cuando llegó el primer bloque)
+        public final Map<String, Object> meta = Collections.synchronizedMap(new LinkedHashMap<>());
 
         public G4DContext(String id) {
             this.id = id;
@@ -112,6 +132,25 @@ public class G4DService {
     private final Map<String, G4DContext> exportationContexts = new ConcurrentHashMap<>();
     // Simulaciones terminadas: estado final, reporte y última solución (para quien vuelve a su pestaña después)
     private final Map<String, ResultadoSimulacion> resultadosSimulacion = new ConcurrentHashMap<>();
+    // Simulaciones que el usuario quitó de su panel (aunque terminen después, ya no se le devuelven en task-list)
+    private final Map<String, LocalDateTime> simulacionesOlvidadas = new ConcurrentHashMap<>();
+
+    // Límites por usuario (el límite global son los hilos de AsyncConfig)
+    @Value("${morapack.tareas.max-importaciones-por-usuario:5}")
+    private int maxImportacionesPorUsuario = 5;
+    @Value("${morapack.tareas.max-simulaciones-por-usuario:3}")
+    private int maxSimulacionesPorUsuario = 3;
+    @Value("${morapack.seed.enabled:false}")
+    private boolean modoSeed = false;
+
+    // Operación: su solución vive en RAM y se pierde si el server se reinicia (Render free lo duerme). Se reconstruye
+    // desde la BD (el plan vigente ya está guardado) sin correr el algoritmo.
+    // SIN_CARGAR -> CARGANDO -> LISTA | SIN_DATOS | ERROR
+    private volatile String estadoOperacion = "SIN_CARGAR";
+    private volatile boolean cargandoOperacion = false;
+    private volatile long versionOperacion = 0L;
+    private volatile long ultimoIntentoDeCarga = 0L;
+    private static final long ESPERA_REINTENTO_CARGA_MS = 30000L;
 
     public static class ResultadoSimulacion {
         public volatile EstadoFinalizacion estadoFinalizacion;
@@ -119,6 +158,8 @@ public class G4DService {
         public volatile ExportationPayload reporte;
         public volatile SolucionDTO solucion;
         public volatile LocalDateTime terminadaEn = LocalDateTime.now();
+        public volatile String codUsuario;
+        public volatile Map<String, Object> meta;
     }
 
     private void registrarFinDeSimulacion(G4DContext context, EstadoFinalizacion estado, String mensaje) {
@@ -127,6 +168,8 @@ public class G4DService {
         r.mensaje = mensaje;
         r.solucion = context.solutionDTO;
         r.terminadaEn = LocalDateTime.now();
+        r.codUsuario = context.codUsuario;
+        r.meta = context.meta;
     }
 
     // Estado de una simulación para retomarla (cambio de pestaña, F5): en curso o su resultado final
@@ -134,6 +177,8 @@ public class G4DService {
         Map<String, Object> estado = new java.util.LinkedHashMap<>();
         G4DContext context = (idTransaccion != null) ? simulationContexts.get(idTransaccion) : null;
         ResultadoSimulacion resultado = (idTransaccion != null) ? resultadosSimulacion.get(idTransaccion) : null;
+        if (context != null) validarDuenio(context.codUsuario);
+        else if (resultado != null) validarDuenio(resultado.codUsuario);
         if (context != null && resultado == null) {
             estado.put("enCurso", true);
             estado.put("solucion", context.solutionDTO);
@@ -155,11 +200,95 @@ public class G4DService {
     public void olvidarSimulacionesAntiguas() {
         LocalDateTime limite = LocalDateTime.now().minusDays(1);
         resultadosSimulacion.entrySet().removeIf(e -> e.getValue().terminadaEn.isBefore(limite));
+        simulacionesOlvidadas.entrySet().removeIf(e -> e.getValue().isBefore(limite));
     }
 
     // Los reportes de una simulación se borraron: ya no hace falta recordar su resultado
     public void olvidarSimulacion(String idTransaccion) {
         if (idTransaccion != null) resultadosSimulacion.remove(idTransaccion);
+    }
+
+    // El usuario quitó la simulación de su panel: ya no se recupera al volver a iniciar sesión
+    public GenericResponse olvidarSimulacionDeUsuario(String idTransaccion) {
+        if (idTransaccion == null) return new GenericResponse(true, "Simulación quitada.");
+        G4DContext context = simulationContexts.get(idTransaccion);
+        ResultadoSimulacion resultado = resultadosSimulacion.get(idTransaccion);
+        if (context != null) validarDuenio(context.codUsuario);
+        else if (resultado != null) validarDuenio(resultado.codUsuario);
+        simulacionesOlvidadas.put(idTransaccion, LocalDateTime.now());
+        if (context == null) resultadosSimulacion.remove(idTransaccion);
+        return new GenericResponse(true, "Simulación quitada.");
+    }
+
+    // ---------- Tareas por usuario ----------
+
+    private static String codigoDeSesion() {
+        return SesionActual.obtener().map(UsuarioPrincipal::codigo).orElse(null);
+    }
+
+    // Solo el dueño (o un administrador) puede ver o detener una tarea. Sin petición HTTP (tareas internas) no se valida.
+    private static void validarDuenio(String codUsuario) {
+        UsuarioPrincipal principal = SesionActual.obtener().orElse(null);
+        if (principal == null || codUsuario == null || principal.rol() == TipoUsuario.ADMINISTRADOR) return;
+        if (!codUsuario.equals(principal.codigo())) {
+            throw new G4DException("Esta tarea pertenece a otro usuario.");
+        }
+    }
+
+    private long contarImportacionesDe(String codUsuario) {
+        if (codUsuario == null) return 0;
+        return importationContexts.values().stream().filter(c -> c.esArchivo && codUsuario.equals(c.codUsuario)).count();
+    }
+
+    private long contarSimulacionesDe(String codUsuario) {
+        if (codUsuario == null) return 0;
+        return simulationContexts.values().stream().filter(c -> c.running && codUsuario.equals(c.codUsuario)).count();
+    }
+
+    // Tareas del usuario de la sesión: importaciones por archivo en curso y simulaciones (en curso o terminadas que
+    // aún no quitó de su panel). Con esto el front rearma su panel al volver a iniciar sesión (en cualquier equipo).
+    public Map<String, Object> listarTareas() {
+        String codUsuario = codigoDeSesion();
+        List<Map<String, Object>> tareas = new ArrayList<>();
+        if (codUsuario != null) {
+            importationContexts.forEach((id, c) -> {
+                if (!c.esArchivo || !codUsuario.equals(c.codUsuario)) return;
+                Map<String, Object> t = new LinkedHashMap<>();
+                t.put("id", id);
+                t.put("tipo", "IMPORTACION");
+                t.put("nombre", c.nombre);
+                t.put("subtipo", c.subtipo);
+                t.put("inicioMs", c.inicioMs);
+                t.put("estado", "EN_CURSO");
+                tareas.add(t);
+            });
+            simulationContexts.forEach((id, c) -> {
+                if (!codUsuario.equals(c.codUsuario) || resultadosSimulacion.containsKey(id) || simulacionesOlvidadas.containsKey(id)) return;
+                Map<String, Object> t = new LinkedHashMap<>();
+                t.put("id", id);
+                t.put("tipo", "SIMULACION");
+                t.put("inicioMs", c.inicioMs);
+                t.put("estado", "EN_CURSO");
+                synchronized (c.meta) { t.put("meta", new LinkedHashMap<>(c.meta)); }
+                tareas.add(t);
+            });
+            resultadosSimulacion.forEach((id, r) -> {
+                if (!codUsuario.equals(r.codUsuario) || simulacionesOlvidadas.containsKey(id)) return;
+                Map<String, Object> t = new LinkedHashMap<>();
+                t.put("id", id);
+                t.put("tipo", "SIMULACION");
+                t.put("estado", (r.estadoFinalizacion != null) ? r.estadoFinalizacion.toString() : "EXITOSO");
+                t.put("mensaje", r.mensaje);
+                if (r.meta != null) synchronized (r.meta) { t.put("meta", new LinkedHashMap<>(r.meta)); }
+                if (r.reporte != null) t.put("reporte", r.reporte);
+                tareas.add(t);
+            });
+        }
+        Map<String, Object> respuesta = new LinkedHashMap<>();
+        respuesta.put("tareas", tareas);
+        respuesta.put("maxImportaciones", maxImportacionesPorUsuario);
+        respuesta.put("maxSimulaciones", maxSimulacionesPorUsuario);
+        return respuesta;
     }
 
     public G4DService(AeropuertoService aeropuertoService, AeropuertoAdapter aeropuertoAdapter, AeropuertoMapper aeropuertoMapper,
@@ -214,6 +343,7 @@ public class G4DService {
         GenericResponse response = new GenericResponse(true, "Importación iniciada!");
         String idTransaccion = response.getToken().substring(4);
         G4DContext context = new G4DContext(idTransaccion);
+        context.codUsuario = codigoDeSesion();
         importationContexts.put(idTransaccion, context);
         context.task = self.getObject().importar(idTransaccion, request)
                                        .whenComplete((r, ex) -> {
@@ -258,11 +388,19 @@ public class G4DService {
 
     public GenericResponse iniciarImportacion(MultipartFile file, ImportFileRequest request) throws IOException {
         validarPermisoDeImportacion(request.getTipoArchivo());
+        String codUsuario = codigoDeSesion();
+        if (contarImportacionesDe(codUsuario) >= maxImportacionesPorUsuario) {
+            throw new G4DException(String.format("Ya tienes %d importaciones en curso. Espera a que termine una para subir otro archivo.", maxImportacionesPorUsuario));
+        }
         GenericResponse response = new GenericResponse(true, "Importación iniciada!");
         String idTransaccion = response.getToken().substring(4);
         Path archivo = Files.createTempFile("import-" + idTransaccion + "-", "-" + file.getOriginalFilename());
         file.transferTo(archivo.toFile());
         G4DContext context = new G4DContext(idTransaccion);
+        context.codUsuario = codUsuario;
+        context.esArchivo = true;
+        context.nombre = file.getOriginalFilename();
+        context.subtipo = (request.getTipoArchivo() != null) ? request.getTipoArchivo().toUpperCase() : null;
         importationContexts.put(idTransaccion, context);
         context.task = self.getObject().importar(idTransaccion, archivo, request)
                                        .whenComplete((r, ex) -> {
@@ -284,8 +422,8 @@ public class G4DService {
             // Los usuarios ya no se importan por archivo: se crean uno a uno (registro o administrador)
             boolean esOperacion = G4DUtility.Convertor.toAdmissible(request.getTipoEscenario(), TipoEscenario.class) == TipoEscenario.OPERACION;
             switch (request.getTipoArchivo().toUpperCase()) {
-                case "AEROPUERTOS" -> aeropuertoService.importar(idTransaccion, archivo);
-                case "PLANES" -> planService.importar(idTransaccion, archivo);
+                case "AEROPUERTOS" -> aeropuertoService.importar(idTransaccion, archivo, request.debeOmitirRepetidos());
+                case "PLANES" -> planService.importar(idTransaccion, archivo, request.debeOmitirRepetidos());
                 case "PEDIDOS" -> {
                     int importados = pedidoService.importar(idTransaccion, archivo, request);
                     if (esOperacion && importados > 0) this.programarReplanificacion(false);
@@ -312,9 +450,19 @@ public class G4DService {
     }
 
     public GenericResponse iniciarSimulacion(SimulationRequest request) {
+        String codUsuario = codigoDeSesion();
+        if (contarSimulacionesDe(codUsuario) >= maxSimulacionesPorUsuario) {
+            throw new G4DException(String.format("Ya tienes %d simulaciones en curso. Cierra una para iniciar otra.", maxSimulacionesPorUsuario));
+        }
         GenericResponse response  = new GenericResponse(true, "Simulacion iniciada!");
         String idTransaccion = response.getToken().substring(4);
         G4DContext context = new G4DContext(idTransaccion);
+        context.codUsuario = codUsuario;
+        context.meta.put("fechaHoraInicio", request.getFechaHoraInicio());
+        context.meta.put("fechaHoraFin", request.getFechaHoraFin());
+        context.meta.put("multiplicadorTemporal", request.getMultiplicadorTemporal());
+        context.meta.put("saltoDeAlgoritmo", request.getSaltoDeAlgoritmo());
+        context.meta.put("creadaEnMs", context.inicioMs);
         simulationContexts.put(idTransaccion, context);
         context.task = self.getObject().simular(idTransaccion, request)
                                        .thenCompose((exito) -> {
@@ -383,6 +531,8 @@ public class G4DService {
                 System.out.println("[>] SOLUCIÓN ENVIADA!");
                 communicationService.enviar(solutionDestination, new SolutionPayload(solucion));
                 if(esPrimeraIteracion) {
+                    // El reloj del front arranca con el primer bloque: se guarda para rearmarlo en otro equipo
+                    context.meta.put("realInicioMs", System.currentTimeMillis());
                     communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.INICIADO));
                     esPrimeraIteracion = false;
                 }
@@ -420,7 +570,11 @@ public class G4DService {
                 if(!inicioDePlanificacion.isBefore(finDeSimulacion)) {
                     break;
                 }
-                if(G4DUtility.Calculator.isProximatelyFewer(milisegundosRealesTranscurridos, saltoDeAlgoritmoEnMilisegundos, 0.125)) {
+                // El ritmo (dormir entre bloques) solo sirve para ir a la par de la visualización. Cuando la
+                // planificación ya llegó al fin, lo que queda es vaciar la ventana de plazos: se hace sin esperar para
+                // que el reporte salga enseguida (antes tardaba varios minutos con la barra al 100%). No cambia qué se planifica.
+                boolean planificacionCompleta = finDePlanificacion.equals(finDeSimulacion);
+                if(!planificacionCompleta && G4DUtility.Calculator.isProximatelyFewer(milisegundosRealesTranscurridos, saltoDeAlgoritmoEnMilisegundos, 0.125)) {
                     Thread.sleep(saltoDeAlgoritmoEnMilisegundos - milisegundosRealesTranscurridos);
                 }
             }
@@ -459,26 +613,189 @@ public class G4DService {
         if(context == null || !context.running) {
             throw new G4DException(String.format("No hay ninguna simulación con el id '%s' en proceso!", idTransaccion));
         }
+        validarDuenio(context.codUsuario);
         context.running = false;
         context.task.cancel(true);
         communicationService.enviar(String.format("/topic/simulation-status-%s", idTransaccion), new StatusPayload(EstadoEjecucion.POR_DETENER));
         return new GenericResponse(true, "Simulación en detenimiento!");
     }
 
-    // Última solución de la operación (null si el server aún no replanificó desde que arrancó)
+    // Última solución de la operación. Si no hay (el server se reinició) se reconstruye desde la BD en segundo plano
+    // y se responde CARGANDO: la solución llega luego por /topic/operation a todos los que la estén viendo.
     public SolutionPayload obtenerOperacionActual() {
         SolucionDTO solucion = operationContext.solutionDTO;
-        return (solucion != null) ? new SolutionPayload(solucion) : null;
+        if (solucion == null) this.asegurarOperacionCargada();
+        return new SolutionPayload(solucion, this.estadoVisibleDeOperacion(), versionOperacion, this.replanificandoOperacion());
     }
 
     // La operación vista por un cliente: solo sus pedidos, vuelos y paquetes
     public SolutionPayload obtenerOperacionDeCliente(String codCliente) {
         SolucionDTO solucion = operationContext.solutionDTO;
-        return new SolutionPayload(FiltroSolucionCliente.filtrar(solucion, codCliente));
+        if (solucion == null) this.asegurarOperacionCargada();
+        SolucionDTO filtrada = (solucion != null) ? FiltroSolucionCliente.filtrar(solucion, codCliente) : null;
+        return new SolutionPayload(filtrada, this.estadoVisibleDeOperacion(), versionOperacion, this.replanificandoOperacion());
+    }
+
+    private String estadoVisibleDeOperacion() {
+        if (operationContext.solutionDTO != null) return "LISTA";
+        if (cargandoOperacion || "SIN_CARGAR".equals(estadoOperacion)) return "CARGANDO";
+        return estadoOperacion;
+    }
+
+    private boolean replanificandoOperacion() {
+        return operationContext.task != null && operationContext.running && !cargandoOperacion;
+    }
+
+    // Al arrancar el server se reconstruye la operación (si la BD aún despierta y falla, se reintenta con la
+    // primera petición que la necesite)
+    @EventListener(ApplicationReadyEvent.class)
+    public void alIniciarServer() {
+        if (modoSeed) return;
+        try {
+            this.asegurarOperacionCargada();
+        } catch (Exception e) {
+            System.out.printf("[*] CARGA INICIAL DE OPERACIÓN OMITIDA: %s%n", e.getMessage());
+        }
+    }
+
+    // Lanza la reconstrucción una sola vez aunque la pidan varios usuarios a la vez (candado en operationContext)
+    public void asegurarOperacionCargada() {
+        synchronized (operationContext) {
+            if (operationContext.solutionDTO != null || operationContext.task != null || purgando) return;
+            boolean fallo = "SIN_DATOS".equals(estadoOperacion) || "ERROR".equals(estadoOperacion);
+            if (fallo && System.currentTimeMillis() - ultimoIntentoDeCarga < ESPERA_REINTENTO_CARGA_MS) return;
+            ultimoIntentoDeCarga = System.currentTimeMillis();
+            estadoOperacion = "CARGANDO";
+            cargandoOperacion = true;
+            operationContext.running = true;
+            try {
+                CompletableFuture<Void> carga = self.getObject().reconstruirOperacion()
+                        .whenComplete((r, ex) -> {
+                            synchronized (operationContext) {
+                                operationContext.running = false;
+                                operationContext.problematic = null;
+                                operationContext.task = null;
+                                cargandoOperacion = false;
+                            }
+                            this.publicarCargaDeOperacion();
+                            this.publicarProgramacion();
+                        })
+                        .exceptionally(ex -> {
+                            asyncExceptionHandler.handleException("Operation-Load", ex);
+                            return null;
+                        });
+                // Si ya terminó (los callbacks corrieron en este hilo y limpiaron el estado) no se deja colgada
+                if (!carga.isDone()) operationContext.task = carga;
+            } catch (RuntimeException e) {
+                // Executor lleno o caído: se deja para el siguiente intento
+                operationContext.running = false;
+                operationContext.task = null;
+                cargandoOperacion = false;
+                estadoOperacion = "ERROR";
+                throw e;
+            }
+        }
+        this.publicarCargaDeOperacion();
+    }
+
+    // { estado, version }: para que los trabajadores que esperan sepan si terminó sin datos o con error
+    private void publicarCargaDeOperacion() {
+        Map<String, Object> payload = new java.util.HashMap<>();
+        payload.put("estado", this.estadoVisibleDeOperacion());
+        payload.put("version", versionOperacion);
+        communicationService.enviar("/topic/operation-load", payload);
+    }
+
+    // Publica la solución vigente a todos (trabajadores y cada cliente con su parte) con una versión nueva
+    private void publicarSolucionDeOperacion(SolucionDTO solucion) {
+        long version;
+        synchronized (operationContext) {
+            operationContext.solutionDTO = solucion;
+            estadoOperacion = "LISTA";
+            version = ++versionOperacion;
+        }
+        communicationService.enviar("/topic/operation", new SolutionPayload(solucion, "LISTA", version, false));
+        for (String codCliente : FiltroSolucionCliente.clientesDe(solucion)) {
+            communicationService.enviar(String.format("/topic/cliente/%s/operacion", codCliente),
+                    new SolutionPayload(FiltroSolucionCliente.filtrar(solucion, codCliente), "LISTA", version, false));
+        }
+    }
+
+    // Reconstruye la solución vigente con lo que ya está guardado (pedidos, segmentaciones, lotes, rutas y vuelos).
+    // No corre el algoritmo: el plan es exactamente el de la última replanificación.
+    @Async("operationExecutor")
+    public CompletableFuture<Void> reconstruirOperacion() {
+        CompletableFuture<Void> future = new CompletableFuture<>();
+        try {
+            System.out.println(">> Cargando operación vigente desde la BD..");
+            ParametrosEntity parametrosEntity = parametrosService.findById(1);
+            if (parametrosEntity == null) throw new G4DException("No hay parámetros registrados para la operación.");
+            ParametrosDTO parametros = parametrosMapper.toDTO(parametrosEntity);
+            LocalDateTime ahora = LocalDateTime.now();
+            long desfaseTemporal = 1440L * Math.max(parametros.getMaxDiasEntregaIntracontinental(), parametros.getMaxDiasEntregaIntercontinental());
+            long segundosDeUmbral = this.segundosDeUmbral();
+            Problematica problematica = contextService.getUpdatedProblematic(operationContext.id, null, false, parametros,
+                    ahora.minusMinutes(desfaseTemporal), ahora, ahora.plusSeconds(segundosDeUmbral), ahora.plusSeconds(segundosDeUmbral / 2), TipoEscenario.OPERACION);
+            operationContext.problematic = problematica;
+            if (problematica.pedidos.stream().noneMatch(Pedido::getFueAtendido)) {
+                estadoOperacion = "SIN_DATOS";
+                System.out.println("[~] NO HAY PLAN VIGENTE EN LA BD (replanifica para generar uno).");
+            } else {
+                SolucionDTO solucion = devolverSolucion(this.armarSolucionVigente(problematica, parametros), "OPERACION");
+                this.publicarSolucionDeOperacion(solucion);
+                System.out.println("[>] OPERACION CARGADA DESDE LA BD!");
+            }
+            future.complete(null);
+        } catch (Exception e) {
+            estadoOperacion = "ERROR";
+            System.out.printf("[X] NO SE PUDO CARGAR LA OPERACIÓN: %s%n", e.getMessage());
+            future.completeExceptionally(e);
+        } finally {
+            limpiarPools(operationContext.id);
+        }
+        return future;
+    }
+
+    // Arma la Solucion con el plan cargado (mismo criterio que GVNS.limpiezaFinal para rutas y vuelos en uso)
+    private Solucion armarSolucionVigente(Problematica problematica, ParametrosDTO parametros) {
+        GVNS plantilla = new GVNS();
+        parametrosMapper.toAlgorithm(plantilla, parametros);
+        Solucion solucion = new Solucion();
+        solucion.copiarFactores(plantilla.solucion);
+        // cargarRutas marca las OPERATIVAS como REVISION_PENDIENTE para que el algoritmo las revise: aquí no se revisa nada
+        problematica.rutas.stream().filter(r -> r.getEstado() == EstadoRuta.REVISION_PENDIENTE).forEach(r -> r.setEstado(EstadoRuta.OPERATIVA));
+        Set<Ruta> rutasEnUso = new HashSet<>();
+        for (Pedido pedido : problematica.pedidos) {
+            if (Boolean.TRUE.equals(pedido.getFueAtendido())) {
+                solucion.getPedidosAtendidos().add(pedido);
+                pedido.getSegmentaciones().forEach(sg -> rutasEnUso.addAll(sg.getLotesPorRuta().keySet()));
+            } else {
+                solucion.getPedidosNoAtendidos().put(pedido, "Pendiente: se planificará en la próxima replanificación.");
+            }
+        }
+        problematica.puntosDeReplanificacion.forEach(pdr -> rutasEnUso.add(pdr.getRutaInicial()));
+        Set<Vuelo> vuelosEnUso = new HashSet<>();
+        rutasEnUso.forEach(r -> vuelosEnUso.addAll(r.getVuelos()));
+        problematica.vuelos.stream()
+                .filter(v -> !java.util.Objects.equals(v.getCapacidadDisponible(), v.getCapacidad()))
+                .forEach(vuelosEnUso::add);
+        solucion.getRutasEnOperacion().addAll(rutasEnUso);
+        solucion.getVuelosEnTransito().addAll(vuelosEnUso);
+        solucion.getAeropuertosTransitados().addAll(problematica.origenes.values());
+        solucion.getAeropuertosTransitados().addAll(problematica.destinos);
+        try {
+            solucion.setFitness(problematica);
+        } catch (RuntimeException e) {
+            System.out.printf("[*] MÉTRICAS DE LA OPERACIÓN NO CALCULADAS: %s%n", e.getMessage());
+        }
+        return solucion;
     }
 
     public GenericResponse replanificarOperacion(ReplanificationRequest request) {
         synchronized (operationContext) {
+            if(cargandoOperacion) {
+                throw new G4DException("La operación todavía se está cargando, intenta en unos segundos.");
+            }
             if(operationContext.task != null && operationContext.running) {
                 throw new G4DException("Ya hay una replanificación en proceso!");
             }
@@ -579,7 +896,8 @@ public class G4DService {
         LocalDateTime programada = replanificacionProgramadaPara;
         Map<String, Object> payload = new java.util.HashMap<>();
         payload.put("programadaPara", (programada != null) ? G4DUtility.Convertor.toSqlString(programada) : null);
-        payload.put("enProceso", operationContext.task != null && operationContext.running);
+        payload.put("enProceso", this.replanificandoOperacion());
+        payload.put("cargando", cargandoOperacion);
         return payload;
     }
 
@@ -626,12 +944,8 @@ public class G4DService {
             LocalDateTime umbralDeReplanificacion = fechaHoraActual.plusSeconds(segundosDeUmbral); // Predicción por tiempo maximo de replanificacion
             LocalDateTime instanteDeProcesamiento = fechaHoraActual.plusSeconds(segundosDeUmbral / 2); // Predicción por tiempo maximo de carga
             SolucionDTO solucion = planificar(operationContext, parametros, escenario, inicioPlanificacion, fechaHoraActual, umbralDeReplanificacion, instanteDeProcesamiento);
-            operationContext.solutionDTO = solucion;
-            communicationService.enviar(solutionDestination, new SolutionPayload(solucion));
-            // Cada cliente recibe solo su parte de la operación
-            for (String codCliente : FiltroSolucionCliente.clientesDe(solucion)) {
-                communicationService.enviar(String.format("/topic/cliente/%s/operacion", codCliente), new SolutionPayload(FiltroSolucionCliente.filtrar(solucion, codCliente)));
-            }
+            // Todos (trabajadores y cada cliente con su parte) reciben la nueva versión
+            this.publicarSolucionDeOperacion(solucion);
             System.out.println("[>] OPERACION ACTUALIZADA!");
             if(!solucion.getPedidosNoAtendidos().isEmpty()) {
                 // En operación no se detiene nada: solo se avisa (el front muestra los pedidos no atendidos)

@@ -1,5 +1,6 @@
 import { listar, filtrar, get, post, listarPagina, filtrarPagina } from "./http";
 import { TAMANIO_CATALOGO } from "../config";
+import { cargarCatalogo, invalidarCatalogo, useCatalogo } from "../paginacion/useCatalogo";
 
 // ---------- Aeropuertos ----------
 export const listarAeropuertos = (pagina, tamanio) => listar("aeropuertos", pagina, tamanio);
@@ -20,8 +21,17 @@ export const filtrarPaises = (modelo, pagina, tamanio) => filtrar("paises", mode
 // ---------- Usuarios ----------
 export const listarClientes = (pagina, tamanio) => listar("clientes", pagina, tamanio);
 export const filtrarClientes = (modelo, pagina, tamanio) => filtrar("clientes", modelo, pagina, tamanio);
-// Sedes (solo administrador): reemplaza el conjunto de aeropuertos sede
-export const actualizarSedes = (codigos) => post("/aeropuertos/sedes", { codigos });
+// Sedes (solo administrador): cambia solo el aeropuerto tocado (no pisa lo que otro administrador haya cambiado)
+export const cambiarSede = (codigo, esSede) => post("/aeropuertos/sedes", { codigo, esSede });
+
+// ---------- Catálogos compartidos en memoria (se piden una vez por sesión; ver useCatalogo) ----------
+export const CATALOGO_AEROPUERTOS = "aeropuertos";
+export const CATALOGO_PAISES = "paises";
+export const obtenerAeropuertos = (forzar = false) => cargarCatalogo(CATALOGO_AEROPUERTOS, listarTodosLosAeropuertos, { forzar });
+export const obtenerPaises = (forzar = false) => cargarCatalogo(CATALOGO_PAISES, listarPaises, { forzar });
+export const useAeropuertos = (opciones) => useCatalogo(CATALOGO_AEROPUERTOS, listarTodosLosAeropuertos, opciones);
+export const usePaises = (opciones) => useCatalogo(CATALOGO_PAISES, listarPaises, opciones);
+export { invalidarCatalogo };
 
 // Usuarios (solo administrador): modelo.tipoUsuario filtra por rol
 export const listarUsuarios = (pagina, tamanio) => listar("usuarios", pagina, tamanio);

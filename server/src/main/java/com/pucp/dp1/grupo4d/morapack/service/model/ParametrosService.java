@@ -90,34 +90,37 @@ public class ParametrosService {
         String progressDestination = String.format("/topic/importation-%s", idTransaccion), statusDestination = String.format("/topic/importation-status-%s", idTransaccion);
         try {
             System.out.println("Importando parametros..");
+            // Se guarda solo lo que el administrador cambió (el front envía el diff): lo que no viene se conserva tal
+            // como está en la BD, aunque otro administrador lo haya cambiado mientras tanto.
             ParametrosEntity parametros = new ParametrosEntity();
             ParametrosEntity actuales = parametrosRepository.findById(1).orElseGet(ParametrosEntity::new);
             communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.INICIADO));
             communicationService.enviar(progressDestination, new ProgressPayload("Cargando parametros", 0, 1));
-            parametros.setMaxDiasEntregaIntracontinental(G4DUtility.Convertor.toAdmissible(dto.getMaxDiasEntregaIntracontinental(), 2));
-            parametros.setMaxDiasEntregaIntercontinental(G4DUtility.Convertor.toAdmissible(dto.getMaxDiasEntregaIntercontinental(), 3));
-            parametros.setMaxHorasRecojo(G4DUtility.Convertor.toAdmissible(dto.getMaxHorasRecojo(), 2.0));
-            parametros.setMaxHorasEstancia(G4DUtility.Convertor.toAdmissible(dto.getMaxHorasEstancia(), 12.0));
-            parametros.setMinHorasEstancia(G4DUtility.Convertor.toAdmissible(dto.getMinHorasEstancia(), 1.0));
-            parametros.setProbabilidadReplanificacion(G4DUtility.Convertor.toAdmissible(dto.getProbabilidadReplanificacion(), 0.350));
+            parametros.setMaxDiasEntregaIntracontinental(dto.getMaxDiasEntregaIntracontinental() != null ? dto.getMaxDiasEntregaIntracontinental() : (actuales.getMaxDiasEntregaIntracontinental() != null ? actuales.getMaxDiasEntregaIntracontinental() : 2));
+            parametros.setMaxDiasEntregaIntercontinental(dto.getMaxDiasEntregaIntercontinental() != null ? dto.getMaxDiasEntregaIntercontinental() : (actuales.getMaxDiasEntregaIntercontinental() != null ? actuales.getMaxDiasEntregaIntercontinental() : 3));
+            parametros.setMaxHorasRecojo(dto.getMaxHorasRecojo() != null ? dto.getMaxHorasRecojo() : (actuales.getMaxHorasRecojo() != null ? actuales.getMaxHorasRecojo() : 2.0));
+            parametros.setMaxHorasEstancia(dto.getMaxHorasEstancia() != null ? dto.getMaxHorasEstancia() : (actuales.getMaxHorasEstancia() != null ? actuales.getMaxHorasEstancia() : 12.0));
+            parametros.setMinHorasEstancia(dto.getMinHorasEstancia() != null ? dto.getMinHorasEstancia() : (actuales.getMinHorasEstancia() != null ? actuales.getMinHorasEstancia() : 1.0));
+            parametros.setProbabilidadReplanificacion(dto.getProbabilidadReplanificacion() != null ? dto.getProbabilidadReplanificacion() : (actuales.getProbabilidadReplanificacion() != null ? actuales.getProbabilidadReplanificacion() : 0.350));
             parametros.setCodOrigenes(G4DUtility.Convertor.toAdmissible(dto.getCodOrigenes(), () -> COD_SEDES_POR_DEFECTO));
-            parametros.setDMin(G4DUtility.Convertor.toAdmissible(dto.getDMin(), 0.005));
-            parametros.setIMax(G4DUtility.Convertor.toAdmissible(dto.getIMax(), 3));
-            parametros.setEleMin(G4DUtility.Convertor.toAdmissible(dto.getEleMin(), 1));
-            parametros.setEleMax(G4DUtility.Convertor.toAdmissible(dto.getEleMax(), 2));
-            parametros.setKMin(G4DUtility.Convertor.toAdmissible(dto.getKMin(), 3));
-            parametros.setKMax(G4DUtility.Convertor.toAdmissible(dto.getKMax(), 5));
-            parametros.setNMax(G4DUtility.Convertor.toAdmissible(dto.getNMax(), 6));
-            parametros.setTMax(G4DUtility.Convertor.toAdmissible(dto.getTMax(), 7));
-            parametros.setFactorDeUmbralDeAberracion(G4DUtility.Convertor.toAdmissible(dto.getFactorDeUmbralDeAberracion(), 1.015));
-            parametros.setFactorDeUtilizacionTemporal(G4DUtility.Convertor.toAdmissible(dto.getFactorDeUtilizacionTemporal(), 5000.0));
-            parametros.setFactorDeDesviacionEspacial(G4DUtility.Convertor.toAdmissible(dto.getFactorDeDesviacionEspacial(), 2000.0));
-            parametros.setFactorDeDisposicionOperacional(G4DUtility.Convertor.toAdmissible(dto.getFactorDeDisposicionOperacional(), 3000.0));
-            parametros.setFactorDeLejania(G4DUtility.Convertor.toAdmissible(dto.getFactorDeLejania(), 0.0085));
+            parametros.setDMin(dto.getDMin() != null ? dto.getDMin() : (actuales.getDMin() != null ? actuales.getDMin() : 0.005));
+            parametros.setIMax(dto.getIMax() != null ? dto.getIMax() : (actuales.getIMax() != null ? actuales.getIMax() : 3));
+            parametros.setEleMin(dto.getEleMin() != null ? dto.getEleMin() : (actuales.getEleMin() != null ? actuales.getEleMin() : 1));
+            parametros.setEleMax(dto.getEleMax() != null ? dto.getEleMax() : (actuales.getEleMax() != null ? actuales.getEleMax() : 2));
+            parametros.setKMin(dto.getKMin() != null ? dto.getKMin() : (actuales.getKMin() != null ? actuales.getKMin() : 3));
+            parametros.setKMax(dto.getKMax() != null ? dto.getKMax() : (actuales.getKMax() != null ? actuales.getKMax() : 5));
+            parametros.setNMax(dto.getNMax() != null ? dto.getNMax() : (actuales.getNMax() != null ? actuales.getNMax() : 6));
+            parametros.setTMax(dto.getTMax() != null ? dto.getTMax() : (actuales.getTMax() != null ? actuales.getTMax() : 7));
+            parametros.setFactorDeUmbralDeAberracion(dto.getFactorDeUmbralDeAberracion() != null ? dto.getFactorDeUmbralDeAberracion() : (actuales.getFactorDeUmbralDeAberracion() != null ? actuales.getFactorDeUmbralDeAberracion() : 1.015));
+            parametros.setFactorDeUtilizacionTemporal(dto.getFactorDeUtilizacionTemporal() != null ? dto.getFactorDeUtilizacionTemporal() : (actuales.getFactorDeUtilizacionTemporal() != null ? actuales.getFactorDeUtilizacionTemporal() : 5000.0));
+            parametros.setFactorDeDesviacionEspacial(dto.getFactorDeDesviacionEspacial() != null ? dto.getFactorDeDesviacionEspacial() : (actuales.getFactorDeDesviacionEspacial() != null ? actuales.getFactorDeDesviacionEspacial() : 2000.0));
+            parametros.setFactorDeDisposicionOperacional(dto.getFactorDeDisposicionOperacional() != null ? dto.getFactorDeDisposicionOperacional() : (actuales.getFactorDeDisposicionOperacional() != null ? actuales.getFactorDeDisposicionOperacional() : 3000.0));
+            parametros.setFactorDeLejania(dto.getFactorDeLejania() != null ? dto.getFactorDeLejania() : (actuales.getFactorDeLejania() != null ? actuales.getFactorDeLejania() : 0.0085));
             // Opciones de operación: si no vienen se conservan las actuales
             parametros.setReplanificacionAutomatica(dto.getReplanificacionAutomatica() != null ? dto.getReplanificacionAutomatica() : actuales.getReplanificacionAutomatica());
             parametros.setReplanificarAlRegistrarEvento(dto.getReplanificarAlRegistrarEvento() != null ? dto.getReplanificarAlRegistrarEvento() : actuales.getReplanificarAlRegistrarEvento());
             parametros.setPurgaAutomatica(dto.getPurgaAutomatica() != null ? dto.getPurgaAutomatica() : actuales.getPurgaAutomatica());
+            parametros.setVerificarSalud(dto.getVerificarSalud() != null ? dto.getVerificarSalud() : actuales.getVerificarSalud());
             int espera = (dto.getMinutosEsperaReplanificacion() != null) ? dto.getMinutosEsperaReplanificacion() : actuales.getMinutosEsperaReplanificacion();
             if (espera < 0 || espera > 1440) throw new G4DException("Los minutos de espera para replanificar deben estar entre 0 y 1440.");
             parametros.setMinutosEsperaReplanificacion(espera);

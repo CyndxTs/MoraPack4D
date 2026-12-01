@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { BarraFiltros, Campo, Etiqueta, IconoMas, Modal, PaginaGestion, Paginador, Segmentado, Tabla } from "../../components/Gestion/Gestion";
-import { listarPaises, listarTodosLosAeropuertos } from "../../api/catalogos";
+import { CATALOGO_PAISES, invalidarCatalogo, useAeropuertos, usePaises } from "../../api/catalogos";
 import { registrarPais } from "../../api/importacion";
 import { useNotify } from "../../notifications/NotificationContext";
 import { TAMANIO_PAGINA } from "../../config";
@@ -10,22 +10,17 @@ const husoTexto = (h) => `UTC${h >= 0 ? "+" : "−"}${Math.abs(h)}`;
 // Países y continentes soportados (cada usuario y cada aeropuerto pertenecen a un país)
 export default function Ubicaciones() {
   const notify = useNotify();
-  const [paises, setPaises] = useState([]);
-  const [aeropuertos, setAeropuertos] = useState([]);
-  const [cargando, setCargando] = useState(true);
+  // Catálogos en memoria de la sesión: volver a esta pantalla no los vuelve a pedir (botón de recargar para eso)
+  const onError = (e) => notify("danger", e.message);
+  const { datos: paises, cargando: cargandoPaises, recargar: recargarPaises } = usePaises({ onError });
+  const { datos: aeropuertos, cargando: cargandoAeropuertos, recargar: recargarAeropuertos } = useAeropuertos({ onError });
+  const cargando = cargandoPaises || cargandoAeropuertos;
   const [texto, setTexto] = useState("");
   const [continente, setContinente] = useState("");
   const [pagina, setPagina] = useState(1);
   const [modal, setModal] = useState(false);
 
-  const cargar = useCallback(async () => {
-    setCargando(true);
-    try {
-      const [p, a] = await Promise.all([listarPaises(), listarTodosLosAeropuertos()]);
-      setPaises(p); setAeropuertos(a);
-    } catch (e) { notify("danger", e.message); } finally { setCargando(false); }
-  }, [notify]);
-  useEffect(() => { cargar(); }, [cargar]);
+  const recargar = () => { recargarPaises(); recargarAeropuertos(); };
 
   const continentes = useMemo(() => {
     const m = new Map();
@@ -58,6 +53,8 @@ export default function Ubicaciones() {
     <PaginaGestion
       titulo="Países y continentes"
       descripcion="Países soportados por el sistema. Cada usuario y cada aeropuerto pertenece a uno; su huso horario define la hora que ve el usuario."
+      onRecargar={recargar}
+      recargando={cargando}
       acciones={<button type="button" className="boton boton--primario" onClick={() => setModal(true)}><IconoMas /> Registrar país</button>}
     >
       <BarraFiltros busqueda={texto} onBusqueda={setTexto} placeholder="Buscar país" resumen={!cargando && `${filtrados.length} de ${paises.length} países`} />
@@ -68,7 +65,7 @@ export default function Ubicaciones() {
       <Tabla columnas={columnas} filas={filtrados.slice((pagina - 1) * TAMANIO_PAGINA, pagina * TAMANIO_PAGINA)} cargando={cargando} clave="nombre" vacio="No hay países con estos filtros." />
       <Paginador pagina={pagina} total={total} hayMas={pagina < total} onCambiar={setPagina} />
 
-      {modal && <RegistrarPais continentes={continentes.map(([c]) => c)} onCerrar={() => setModal(false)} onListo={() => { setModal(false); cargar(); }} />}
+      {modal && <RegistrarPais continentes={continentes.map(([c]) => c)} onCerrar={() => setModal(false)} onListo={() => { setModal(false); invalidarCatalogo(CATALOGO_PAISES); }} />}
     </PaginaGestion>
   );
 }

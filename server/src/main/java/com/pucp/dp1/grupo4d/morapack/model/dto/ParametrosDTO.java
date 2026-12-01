@@ -54,4 +54,7 @@ public class ParametrosDTO implements DTO {
     private Boolean replanificarAlRegistrarEvento;
     private Integer segundosUmbralReplanificacion;
     private Boolean purgaAutomatica;
+
+    // Web
+    private Boolean verificarSalud;
 }

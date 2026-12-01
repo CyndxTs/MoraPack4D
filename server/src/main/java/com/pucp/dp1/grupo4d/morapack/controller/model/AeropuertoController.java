@@ -39,6 +39,9 @@ public class AeropuertoController {
     // Solo ADMINISTRADOR (ver SecurityConfig)
     @PostMapping("/sedes")
     public ResponseEntity<com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse> actualizarSedes(@RequestBody com.pucp.dp1.grupo4d.morapack.model.dto.request.SedesRequest request) {
+        if (request.getCodigo() != null && request.getEsSede() != null) {
+            return ResponseEntity.ok(aeropuertoService.cambiarSede(request.getCodigo(), request.getEsSede()));
+        }
         return ResponseEntity.ok(aeropuertoService.actualizarSedes(request.getCodigos()));
     }
 
