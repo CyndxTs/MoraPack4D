@@ -264,7 +264,7 @@ public class AeropuertoService {
             br.readLine();
             br.readLine();
             communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.INICIADO));
-            if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, new ProgressPayload("Leyendo archivo", lProcesadas, lTotales));
+            if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, importationService.lectura(progressDestination, lProcesadas, lTotales));
             while ((linea = br.readLine()) != null) {
                 linea = linea.replace("\uFEFF", "").trim();
                 if(!linea.isBlank()) {
@@ -312,7 +312,7 @@ public class AeropuertoService {
                     } else continente = linea.split("\\.")[0].trim();
                 }
                 lProcesadas++;
-                if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, new ProgressPayload("Leyendo archivo", lProcesadas, lTotales));
+                if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, importationService.lectura(progressDestination, lProcesadas, lTotales));
             }
             // Se guarda todo al final: si alguna línea falla, la importación se cancela sin guardar nada
             if (!aeropuertos.isEmpty()) {

@@ -117,8 +117,8 @@ export default function Operacion() {
       </AccionesControles>
       <TablaTiempos filas={[
         [`Hora actual (${zonaCorta()})`, formatFecha(nowMs, true), "cielo"],
-        ["Última planificación", escenario.recibidoEn ? formatFecha(escenario.recibidoEn, true) : "—"],
-        ["Próxima replanificación", programada ? `${formatFecha(programada, true)} (en ${formatCountdown(programada - nowMs)})` : "No programada", programada ? null : "tenue"],
+        [`Última planificación (${zonaCorta()})`, escenario.recibidoEn ? formatFecha(escenario.recibidoEn, true) : "—"],
+        ["Próxima replanificación", programada ? `en ${formatCountdown(Math.max(0, programada - nowMs))}` : "No programada", programada ? null : "tenue"],
       ]} />
     </ControlsDropdown>
   );

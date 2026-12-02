@@ -107,3 +107,7 @@
   &__lugar { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tinta-2); strong { color: var(--tinta); margin-right: 4px; } }
   &__carga { font-size: 0.78rem; color: var(--tinta-3); }
 }
+
+.det-lista--espera li { flex-wrap: wrap; row-gap: 2px; }
+.det-lista--espera small { color: var(--tinta-3); font-size: 0.72rem; }
+.det-lista--espera em { flex-basis: 100%; font-style: normal; font-size: 0.72rem; color: var(--tinta-3); }

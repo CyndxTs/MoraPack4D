@@ -6,14 +6,14 @@ import "./tareas.scss";
 
 const BASE_SIMULACION = "/trabajador/simulacion";
 const fmt = (n) => Number(n || 0).toLocaleString("es-PE");
-const RESULTADO_SIM = { EXITOSO: "Finalizada", COLAPSO: "Colapso logístico", FORZADO: "Detenida", ERRONEO: "Error en el server" };
+const RESULTADO_SIM = { EXITOSO: "Completada", COLAPSO: "Completada con colapso", FORZADO: "Detenida", ERRONEO: "Error en el server" };
 
 function textoImportacion(t) {
   if (t.estado === "ok") return t.mensaje || "Importación terminada";
   if (t.estado === "error") return t.mensaje || "La importación falló";
   if (t.estado === "desconocido") return "Sin confirmación del server";
   if (/^Leyendo/i.test(t.proceso)) return `Leyendo el archivo · ${fmt(t.completado)} de ${fmt(t.total)} líneas`;
-  if (/^Guardando/i.test(t.proceso)) return `${t.proceso}${t.lote > 1 || !["AEROPUERTOS", "EVENTOS"].includes(t.tipo) ? ` · lote ${Math.max(1, t.lote)}` : ""} · ${fmt(t.completado)} de ${fmt(t.total)}`;
+  if (/^Guardando/i.test(t.proceso)) return `${t.proceso} · ${fmt(t.completado)} de ${fmt(t.total)}`;
   if (/^Cargando recursos/i.test(t.proceso)) return "Preparando la importación";
   return t.proceso || "En cola";
 }
@@ -75,7 +75,7 @@ function ItemImportacion({ t, saliendo }) {
         <span>{textoImportacion(t)}</span>
         {t.estado === "cargando" && t.total > 0 && (
           <>
-            <span className="imp-item__lote">{/^Guardando/i.test(t.proceso) ? `Lote ${Math.max(1, t.lote)}` : "Etapa actual"} · {pctTarea}%</span>
+            <span className="imp-item__lote">{/^Guardando/i.test(t.proceso) ? `Lote ${Math.max(1, t.lote)}${t.lotes > 1 ? ` de ${t.lotes}` : ""}` : "Lectura del archivo"} · {pctTarea}%</span>
             <div className="imp-barra imp-barra--tarea"><span style={{ transform: `scaleX(${pctTarea / 100})` }} /></div>
           </>
         )}
@@ -119,13 +119,15 @@ function ItemSimulacion({ t, onVer, onDescartar, abierta }) {
   const nombre = `Simulación · ${formatFecha(t.meta.inicioMs)}`;
   const terminada = t.fase === "fin" || t.fase === "cierre";
   const pct = terminada ? 100 : Math.round(t.pct ?? 0);
-  const sub = t.fase === "iniciando" ? "Preparando…" : t.fase === "curso" ? `${pct}%` : RESULTADO_SIM[t.resultado] ?? "Completada";
+  const sub = t.fase === "iniciando" ? "Preparando…"
+    : t.fase === "curso" ? (t.colapso ? `En colapso · ${pct}%` : `${pct}%`)
+      : t.fase === "cierre" ? "Completada" : RESULTADO_SIM[t.resultado] ?? "Completada";
   const texto = t.fase === "iniciando" ? "Preparando el primer bloque de la simulación."
-    : t.fase === "curso" ? `${pct}% del tiempo simulado recorrido.`
-      : t.fase === "cierre" ? (t.meta.reporte ? "Completada. El reporte final está listo en su Dashboard de Estado." : "Completada. El server está cerrando la semana y generando el reporte.")
-        : `${RESULTADO_SIM[t.resultado] ?? "Terminada"}.${t.meta.mensajeColapso ? ` ${t.meta.mensajeColapso}` : ""} Ábrela con «Ver» para revisar su Dashboard de Estado.`;
+    : t.fase === "curso" ? `${pct}% del tiempo simulado recorrido.${t.colapso ? " Se detectó un colapso logístico: la simulación sigue hasta su plazo." : ""}`
+      : t.fase === "cierre" ? "Completada. El server está cerrando la semana."
+        : `${RESULTADO_SIM[t.resultado] ?? "Terminada"}. Ábrela con «Ver» para revisar su Dashboard de Estado.`;
   return (
-    <li className={`imp-item imp-item--${t.estado} imp-item--simulacion${abierta ? " is-abierta" : ""}`}>
+    <li className={`imp-item imp-item--${t.estado} imp-item--simulacion${abierta ? " is-abierta" : ""}${t.colapso && t.estado === "cargando" ? " imp-item--colapso" : ""}`}>
       <div className="imp-item__fila">
         <Icono estado={t.estado} onQuitar={terminada ? onDescartar : null} etiqueta={nombre} />
         <div className="imp-item__textos">
@@ -134,7 +136,7 @@ function ItemSimulacion({ t, onVer, onDescartar, abierta }) {
         </div>
         {(terminada || !abierta) && <button type="button" className="imp-item__abrir" onClick={onVer}>Ver</button>}
       </div>
-      {t.fase === "iniciando" || (t.fase === "cierre" && !t.meta.reporte)
+      {t.fase === "iniciando"
         ? <Barra indeterminada etiqueta={nombre} />
         : <Barra pct={pct} etiqueta={`Avance de ${nombre}`} />}
       <Detalle abierto={detalle} onToggle={() => setDetalle((v) => !v)}><span>{texto}</span></Detalle>
@@ -246,11 +248,8 @@ export default function PanelTareas() {
   }, [tareas.length, enCurso, haySimulaciones, hayError, firmaTerminadas, vaciarTerminadas]);
 
   const rutaDe = (t) => `${BASE_SIMULACION}/${t.id}`;
-  const verSimulacion = (t) => {
-    const terminada = t.fase === "fin" || t.fase === "cierre";
-    // Terminada: abre su Dashboard de Estado final (la tarea acaba al cerrarlo)
-    navigate(rutaDe(t), terminada ? { state: { dashboard: Date.now() } } : undefined);
-  };
+  // "Ver" muestra la simulación tal como está (si tenía su Dashboard abierto, se abre actualizado)
+  const verSimulacion = (t) => navigate(rutaDe(t));
   const descartar = (t) => {
     if (location.pathname === rutaDe(t)) navigate(BASE_SIMULACION, { replace: true, state: { nueva: true } });
     descartarSimulacion(t.id);

@@ -195,7 +195,7 @@ public class EventoService {
             int lineasConError = 0;
             String linea;
             communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.INICIADO));
-            if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, new ProgressPayload("Leyendo archivo", lProcesadas, lTotales));
+            if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, importationService.lectura(progressDestination, lProcesadas, lTotales));
             while ((linea = br.readLine()) != null) {
                 linea = linea.replace("﻿", "").trim();
                 if (!linea.isBlank()) {
@@ -237,7 +237,7 @@ public class EventoService {
                     }
                 }
                 lProcesadas++;
-                if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, new ProgressPayload("Leyendo archivo", lProcesadas, lTotales));
+                if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, importationService.lectura(progressDestination, lProcesadas, lTotales));
             }
             br.close();
             importationService.batchSave(eventos, progressDestination, "eventos");

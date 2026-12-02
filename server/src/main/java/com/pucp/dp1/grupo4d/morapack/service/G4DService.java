@@ -122,6 +122,7 @@ public class G4DService {
     private final ObjectMapper objectMapper;
     private final G4DExceptionHandlerAsync asyncExceptionHandler;
     private final PurgaService purgaService;
+    private final ImportationService importationService;
     private volatile boolean purgando = false;
     // Replanificación automática de la operación (programada por el server; null = ninguna)
     private volatile LocalDateTime replanificacionProgramadaPara = null;
@@ -165,6 +166,8 @@ public class G4DService {
         public volatile LocalDateTime terminadaEn = LocalDateTime.now();
         public volatile String codUsuario;
         public volatile Map<String, Object> meta;
+        // Contexto de la simulación terminada: el reporte se genera bajo demanda desde su Dashboard de Estado
+        public volatile G4DContext contexto;
     }
 
     private void registrarFinDeSimulacion(G4DContext context, EstadoFinalizacion estado, String mensaje) {
@@ -175,6 +178,16 @@ public class G4DService {
         r.terminadaEn = LocalDateTime.now();
         r.codUsuario = context.codUsuario;
         r.meta = context.meta;
+        r.contexto = context;
+    }
+
+    // Borra los parciales (txt y pdf) de una simulación que ya no se va a exportar
+    private void borrarParciales(G4DContext context) {
+        if (context == null || context.archivoParcial == null) return;
+        try {
+            Files.deleteIfExists(Paths.get(context.archivoParcial));
+            Files.deleteIfExists(Paths.get(ContextService.rutaParcialPdf(context.archivoParcial)));
+        } catch (IOException ignored) { }
     }
 
     // Estado de una simulación para retomarla (cambio de pestaña, F5): en curso o su resultado final
@@ -187,6 +200,9 @@ public class G4DService {
         if (context != null && resultado == null) {
             estado.put("enCurso", true);
             estado.put("solucion", context.solutionDTO);
+            Object colapso;
+            synchronized (context.meta) { colapso = context.meta.get("colapso"); }
+            if (colapso != null) estado.put("colapso", colapso);
         } else if (resultado != null) {
             estado.put("enCurso", false);
             estado.put("estadoFinalizacion", resultado.estadoFinalizacion);
@@ -204,13 +220,20 @@ public class G4DService {
     @Scheduled(fixedDelay = 3600000, initialDelay = 3600000)
     public void olvidarSimulacionesAntiguas() {
         LocalDateTime limite = LocalDateTime.now().minusDays(1);
-        resultadosSimulacion.entrySet().removeIf(e -> e.getValue().terminadaEn.isBefore(limite));
+        resultadosSimulacion.entrySet().removeIf(e -> {
+            boolean vieja = e.getValue().terminadaEn.isBefore(limite);
+            if (vieja) borrarParciales(e.getValue().contexto);
+            return vieja;
+        });
         simulacionesOlvidadas.entrySet().removeIf(e -> e.getValue().isBefore(limite));
     }
 
-    // Los reportes de una simulación se borraron: ya no hace falta recordar su resultado
+    // Los reportes de una simulación se borraron (al cerrar su vista previa o tras enviarlos por correo): se
+    // olvida el archivo, pero la simulación sigue disponible para volver a generar el reporte desde su Dashboard
     public void olvidarSimulacion(String idTransaccion) {
-        if (idTransaccion != null) resultadosSimulacion.remove(idTransaccion);
+        if (idTransaccion == null) return;
+        ResultadoSimulacion r = resultadosSimulacion.get(idTransaccion);
+        if (r != null) r.reporte = null;
     }
 
     // El usuario quitó la simulación de su panel: ya no se recupera al volver a iniciar sesión
@@ -221,7 +244,10 @@ public class G4DService {
         if (context != null) validarDuenio(context.codUsuario);
         else if (resultado != null) validarDuenio(resultado.codUsuario);
         simulacionesOlvidadas.put(idTransaccion, LocalDateTime.now());
-        if (context == null) resultadosSimulacion.remove(idTransaccion);
+        if (context == null) {
+            ResultadoSimulacion r = resultadosSimulacion.remove(idTransaccion);
+            if (r != null) borrarParciales(r.contexto);
+        }
         return new GenericResponse(true, "Simulación quitada.");
     }
 
@@ -311,7 +337,8 @@ public class G4DService {
                       RegistroAdapter registroAdapter, RutaAdapter rutaAdapter, RutaMapper rutaMapper,
                       SegmentacionAdapter segmentacionAdapter, PaisService paisService, EventoService eventoService, UsuarioAdapter usuarioAdapter,
                       VueloAdapter vueloAdapter, VueloMapper vueloMapper, ObjectProvider<G4DService> self,
-                      CommunicationService communicationService, ContextService contextService, ObjectMapper objectMapper, G4DExceptionHandlerAsync asyncExceptionHandler, PurgaService purgaService) {
+                      CommunicationService communicationService, ContextService contextService, ObjectMapper objectMapper, G4DExceptionHandlerAsync asyncExceptionHandler, PurgaService purgaService,
+                      ImportationService importationService) {
         this.aeropuertoService = aeropuertoService;
         this.aeropuertoAdapter = aeropuertoAdapter;
         this.aeropuertoMapper = aeropuertoMapper;
@@ -338,6 +365,7 @@ public class G4DService {
         this.objectMapper = objectMapper;
         this.asyncExceptionHandler = asyncExceptionHandler;
         this.purgaService = purgaService;
+        this.importationService = importationService;
     }
 
     // Datos maestros que solo el administrador puede modificar
@@ -454,6 +482,7 @@ public class G4DService {
             throw e;
         } finally {
             try { Files.deleteIfExists(archivo); } catch (IOException ignored) { }
+            importationService.terminarSeguimiento(String.format("/topic/importation-%s", idTransaccion));
         }
         return CompletableFuture.completedFuture(null);
     }
@@ -480,25 +509,8 @@ public class G4DService {
         context.meta.put("saltoDeAlgoritmo", request.getSaltoDeAlgoritmo());
         context.meta.put("creadaEnMs", context.inicioMs);
         simulationContexts.put(idTransaccion, context);
+        // El reporte ya no se genera solo al terminar: se pide desde el Dashboard de Estado (exportation-init)
         context.task = self.getObject().simular(idTransaccion, request)
-                                       .thenCompose((exito) -> {
-                                           if(exito) {
-                                               G4DContext contextoDeExportacion = new G4DContext(idTransaccion);
-                                               exportationContexts.put(idTransaccion, contextoDeExportacion);
-                                               communicationService.enviar(String.format("/topic/exportation-status-%s", idTransaccion), EstadoEjecucion.INICIADO);
-                                               return exportar(idTransaccion, new ExportationRequest(idTransaccion, "SIMULACION"))
-                                                       .whenComplete((r, ex) -> {
-                                                           contextoDeExportacion.running = false;
-                                                           contextoDeExportacion.task = null;
-                                                           exportationContexts.remove(idTransaccion);
-                                                       })
-                                                       .exceptionally(ex -> {
-                                                           asyncExceptionHandler.handleException("Exportation-" + idTransaccion, ex);
-                                                           return null;
-                                                       });
-                                           }
-                                           return CompletableFuture.completedFuture(null);
-                                       })
                                        .whenComplete((r, ex) -> {
                                            context.running = false;
                                            context.task = null;
@@ -565,12 +577,17 @@ public class G4DService {
                     context.solution.getPedidosNoAtendidos().forEach((p, motivo) -> System.out.printf("[!] SIN ATENDER: '%s' -> '%s' (%d u., generado %s): %s%n",
                             p.getCodigo(), p.getDestino().getCodigo(), p.getCantidadSolicitada(), G4DUtility.Convertor.toDisplayString(p.getFechaHoraGeneracion()), motivo));
                     if(!vencidos.isEmpty()) {
-                        System.out.printf("[*] COLAPSO LOGÍSTICO! ('%d' pedidos ya no llegan a tiempo)%n", vencidos.size());
-                        huboColapso = true;
+                        // Colapso: se avisa una vez y la simulación sigue hasta el fin de su plazo (los pedidos no
+                        // atendidos se siguen acumulando en sus métricas)
                         String mensaje = String.format("%d pedido(s) ya no pueden entregarse dentro de su plazo.", vencidos.size());
-                        registrarFinDeSimulacion(context, EstadoFinalizacion.COLAPSO, mensaje);
-                        communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.DETENIDO, EstadoFinalizacion.COLAPSO, mensaje));
-                        break;
+                        if(!huboColapso) {
+                            System.out.printf("[*] COLAPSO LOGÍSTICO! ('%d' pedidos ya no llegan a tiempo): la simulación continúa%n", vencidos.size());
+                            huboColapso = true;
+                            synchronized (context.meta) { context.meta.put("colapso", mensaje); }
+                            communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.INICIADO, EstadoFinalizacion.COLAPSO, mensaje));
+                        } else {
+                            synchronized (context.meta) { context.meta.put("colapso", mensaje); }
+                        }
                     }
                     System.out.printf("[~] '%d' pedidos sin atender en este bloque: se reintentan en el siguiente.%n", context.solution.getPedidosNoAtendidos().size());
                 }
@@ -596,9 +613,12 @@ public class G4DService {
             }
             if(context.running && !Thread.currentThread().isInterrupted()) {
                 System.out.println("[>] SIMULACION CONLCUIDA!");
-                if(!huboColapso) registrarFinDeSimulacion(context, EstadoFinalizacion.EXITOSO, null);
-                if(!finDeSimulacion.equals(LocalDateTime.MAX) && !huboColapso) {
-                    communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.DETENIDO, EstadoFinalizacion.EXITOSO));
+                EstadoFinalizacion fin = huboColapso ? EstadoFinalizacion.COLAPSO : EstadoFinalizacion.EXITOSO;
+                String mensajeFin;
+                synchronized (context.meta) { mensajeFin = huboColapso ? (String) context.meta.get("colapso") : null; }
+                registrarFinDeSimulacion(context, fin, mensajeFin);
+                if(!finDeSimulacion.equals(LocalDateTime.MAX)) {
+                    communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.DETENIDO, fin, mensajeFin));
                 }
                 future.complete(true);
             } else {
@@ -819,6 +839,8 @@ public class G4DService {
                 throw new G4DException("Hay una purga de datos en proceso, intente en unos segundos.");
             }
             operationContext.running = true;
+            // La replanificación manual (o la automática que vence) cierra el batch programado: en modo periódico la
+            // siguiente queda a N minutos desde ahora; por registros, el próximo pedido/evento abre un batch nuevo
             synchronized (lockProgramacion) { replanificacionProgramadaPara = null; }
             operationContext.task = self.getObject().replanificar(request)
                                                       .whenComplete((r, ex) -> {
@@ -899,11 +921,14 @@ public class G4DService {
         if (parametros == null || !Boolean.TRUE.equals(parametros.getReplanificacionAutomatica())) return;
         boolean activo = porEvento ? Boolean.TRUE.equals(parametros.getReplanificarAlRegistrarEvento()) : Boolean.TRUE.equals(parametros.getReplanificarAlRegistrarPedido());
         if (!activo) return;
+        // Batch: si ya hay una programada, este registro entra en ella (no se posterga ni se programa otra)
         LocalDateTime propuesta = LocalDateTime.now().plusMinutes(Math.max(0, parametros.getMinutosEsperaReplanificacion()));
+        boolean nueva = false;
         synchronized (lockProgramacion) {
-            if (replanificacionProgramadaPara == null) replanificacionProgramadaPara = propuesta;
+            if (replanificacionProgramadaPara == null) { replanificacionProgramadaPara = propuesta; nueva = true; }
         }
-        System.out.printf("[*] REPLANIFICACIÓN PROGRAMADA! ('%s')%n", G4DUtility.Convertor.toDisplayString(replanificacionProgramadaPara));
+        if (!nueva) return;
+        System.out.printf("[*] REPLANIFICACIÓN PROGRAMADA! ('%s')%n", G4DUtility.Convertor.toDisplayString(propuesta));
         this.publicarProgramacion();
     }
 
@@ -1038,22 +1063,32 @@ public class G4DService {
             System.out.println(">> Exportando solución..");
             String prefijo = G4DUtility.Convertor.toAdmissible(request.getPrefijo());
             String idTransaccionDeContextoDeSolucion = G4DUtility.Convertor.toAdmissible(request.getIdTransaccion(), G4DUtility.Generator.getUniqueString("TOK").substring(4));
-            G4DContext contextoDeSolucion = simulationContexts.getOrDefault(idTransaccionDeContextoDeSolucion, operationContext);
+            G4DContext enCurso = simulationContexts.get(idTransaccionDeContextoDeSolucion);
+            ResultadoSimulacion terminada = resultadosSimulacion.get(idTransaccionDeContextoDeSolucion);
+            G4DContext contextoDeSolucion = (enCurso != null) ? enCurso : (terminada != null && terminada.contexto != null) ? terminada.contexto : operationContext;
             context.solution = contextoDeSolucion.solution;
             String nombreDelArchivo = String.format("%s__%s.txt", prefijo, idTransaccionDeContextoDeSolucion);
             String nombreDelPdf = String.format("%s__%s.pdf", prefijo, idTransaccionDeContextoDeSolucion);
             String rutaDeLdirectorio = "exports" + File.separator;
             Files.createDirectories(Paths.get("exports"));
+            // Simulación ya terminada y su reporte ya existe (mismo nombre por id): se reutiliza, no se regenera
+            boolean simulacionTerminada = enCurso == null && terminada != null;
+            if (simulacionTerminada && Files.exists(Paths.get(rutaDeLdirectorio, nombreDelArchivo)) && Files.exists(Paths.get(rutaDeLdirectorio, nombreDelPdf))) {
+                ExportationPayload existente = new ExportationPayload(nombreDelArchivo, rutaDeLdirectorio, nombreDelPdf);
+                terminada.reporte = existente;
+                System.out.printf("[+] REPORTE REUTILIZADO! ('%s')%n", nombreDelArchivo);
+                communicationService.enviar(linkDestination, existente);
+                communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.DETENIDO,  EstadoFinalizacion.EXITOSO));
+                future.complete(null);
+                return future;
+            }
             contextService.exportSolutionAsTxt(context.solution, Paths.get(rutaDeLdirectorio, nombreDelArchivo).toString(), contextoDeSolucion.archivoParcial, contextoDeSolucion.cantidadDesalojada);
             boolean esSimulacion = contextoDeSolucion != operationContext;
             Integer huso = (request.getHusoHorario() != null) ? request.getHusoHorario() : contextoDeSolucion.husoHorario;
             contextService.exportSolutionAsPdf(context.solution, Paths.get(rutaDeLdirectorio, nombreDelPdf).toString(), contextoDeSolucion.archivoParcial,
                     esSimulacion ? "Reporte de simulación" : "Reporte de operación", idTransaccionDeContextoDeSolucion, huso);
-            // Los parciales ya quedaron dentro de los reportes finales
-            if (contextoDeSolucion.archivoParcial != null) {
-                Files.deleteIfExists(Paths.get(contextoDeSolucion.archivoParcial));
-                Files.deleteIfExists(Paths.get(ContextService.rutaParcialPdf(contextoDeSolucion.archivoParcial)));
-            }
+            // Los parciales de una simulación se conservan (el reporte se puede volver a pedir); se borran al
+            // finalizarla (olvidarSimulacion) o al día siguiente
             System.out.printf("[+] SOLUCION EXPORTADA! ('%s' y '%s')%n", nombreDelArchivo, nombreDelPdf);
             ExportationPayload payload = new ExportationPayload(nombreDelArchivo, rutaDeLdirectorio, nombreDelPdf);
             ResultadoSimulacion resultado = resultadosSimulacion.get(idTransaccionDeContextoDeSolucion);

@@ -79,7 +79,6 @@ export default function Usuarios() {
         onQuitar={(k) => aplicar({ ...aplicados, [k]: VACIOS[k] })}
         onLimpiar={() => aplicar(VACIOS)}
         onAplicar={() => aplicar()}
-        resumen={tabla.total != null && !tabla.cargando ? `${tabla.total} ${tabla.total === 1 ? "usuario" : "usuarios"}` : null}
       >
         <Campo label="Rol">
           <select value={borrador.tipoUsuario} onChange={(e) => setBorrador({ ...borrador, tipoUsuario: e.target.value })}>
@@ -137,7 +136,7 @@ function CambiarRol({ usuario, onCerrar, onConfirmar }) {
         <button type="button" className="boton boton--fantasma" onClick={onCerrar}>Cancelar</button>
         <button type="button" className="boton boton--primario" disabled={rol === usuario.tipoUsuario} onClick={() => setConfirmar(true)}>Continuar</button>
       </>}>
-      <Segmentado nombre="Rol" value={rol} onChange={setRol}
+      <Segmentado completo nombre="Rol" value={rol} onChange={setRol}
         opciones={[{ value: ROLES.CLIENTE, label: "Cliente" }, { value: ROLES.TRABAJADOR, label: "Trabajador" }, { value: ROLES.ADMINISTRADOR, label: "Administrador" }]} />
       <p className="modal2__texto">
         {rol === ROLES.CLIENTE && "Envía pedidos y sigue sus envíos."}
@@ -179,7 +178,7 @@ function CrearUsuario({ onCerrar, onListo }) {
         <button type="button" className="boton boton--fantasma" onClick={onCerrar} disabled={enviando}>Cancelar</button>
         <button type="button" className="boton boton--primario" onClick={crear} disabled={enviando}>{enviando ? "Creando..." : "Crear usuario"}</button>
       </>}>
-      <Segmentado nombre="Rol" value={f.rol} onChange={set("rol")}
+      <Segmentado completo nombre="Rol" value={f.rol} onChange={set("rol")}
         opciones={[{ value: ROLES.TRABAJADOR, label: "Trabajador" }, { value: ROLES.ADMINISTRADOR, label: "Administrador" }, { value: ROLES.CLIENTE, label: "Cliente" }]} />
       <div className="campos">
         <Campo req label="Nombres"><input value={f.nombres} onChange={set("nombres")} autoComplete="off" /></Campo>

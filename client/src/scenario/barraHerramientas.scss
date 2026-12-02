@@ -1,0 +1,123 @@
+/* Barra de herramientas (panel lateral de Operación y Simulación) */
+.sidebar.tb {
+  flex: 0 0 420px !important;
+  width: 420px !important;
+  max-width: 420px !important;
+  background: var(--abismo);
+  border-right: 1px solid var(--trazo-suave);
+  box-shadow: none;
+}
+.sidebar.tb.collapsed { flex: 0 0 56px !important; width: 56px !important; min-width: 56px !important; }
+
+.tb-cabecera {
+  height: 60px; padding: 0 12px 0 20px !important; background: var(--abismo) !important;
+  border-bottom: 1px solid var(--trazo-suave) !important;
+  .sidebar-title { font-size: 0.95rem; font-weight: 700; letter-spacing: 0.01em; }
+}
+.sidebar.collapsed .tb-cabecera { padding: 0 !important; }
+.tb-ocultar {
+  display: grid; place-items: center; width: 36px; height: 36px; padding: 0;
+  border: 1px solid transparent; border-radius: 10px; background: transparent; cursor: pointer;
+  transition: background-color 160ms ease, border-color 160ms ease;
+  &:hover { background: var(--marino-2); border-color: var(--trazo-suave); }
+  &:focus-visible { outline: 2px solid var(--cielo); outline-offset: 2px; }
+  .hide-icon { width: 20px; height: 20px; }
+}
+
+.tb-contenido { background: var(--abismo) !important; padding: 16px 16px 24px !important; display: flex; flex-direction: column; gap: 14px; }
+
+// Pestañas: Vuelos | Pedidos | Aeropuertos, con su cantidad
+.tb-tabs {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px;
+  border-radius: 12px; background: var(--marino); border: 1px solid var(--trazo-suave);
+}
+.tb-tab {
+  display: flex; align-items: center; justify-content: center; gap: 8px; height: 38px; padding: 0 8px;
+  border: 0; border-radius: 9px; background: transparent; color: var(--tinta-2); font: inherit; font-size: 0.84rem; font-weight: 600;
+  cursor: pointer; transition: background-color 160ms ease, color 160ms ease;
+  em {
+    min-width: 22px; padding: 1px 7px; border-radius: 99px; background: rgba(255, 255, 255, 0.06);
+    font-style: normal; font-size: 0.72rem; font-weight: 700; color: var(--tinta-3); font-variant-numeric: tabular-nums;
+  }
+  &:hover { color: var(--tinta); }
+  &.is-activo { background: var(--marino-3, #1A2A57); color: var(--tinta); em { background: rgba(120, 198, 255, 0.16); color: var(--cielo); } }
+  &:focus-visible { outline: 2px solid var(--cielo); outline-offset: -2px; }
+}
+
+// Filtros
+.tb-filtros {
+  display: flex; flex-direction: column; gap: 8px;
+  .segmentado { height: 38px; }
+  .sidebar-busqueda { flex: none; width: 100%; input { height: 38px; border-radius: 10px; font-size: 0.84rem; background: var(--marino); border-color: var(--trazo-suave); } }
+  &__par { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  &__busqueda {
+    display: flex; align-items: center; gap: 12px;
+    .sidebar-busqueda { flex: 1; width: auto; }
+    .interruptor { flex: none; padding: 0; gap: 8px; strong { font-size: 0.8rem; font-weight: 600; white-space: nowrap; } }
+  }
+}
+.tb-select {
+  position: relative; display: block; min-width: 0;
+  &::after {
+    content: ""; position: absolute; right: 12px; top: 50%; width: 7px; height: 7px; margin-top: -5px;
+    border-right: 1.5px solid var(--tinta-3); border-bottom: 1.5px solid var(--tinta-3); transform: rotate(45deg); pointer-events: none;
+  }
+  select {
+    width: 100%; height: 38px; padding: 0 30px 0 12px; appearance: none;
+    border: 1px solid var(--trazo-suave); border-radius: 10px; background: var(--marino); color: var(--tinta);
+    font: inherit; font-size: 0.82rem; cursor: pointer; outline: 0; text-overflow: ellipsis;
+    transition: border-color 160ms ease;
+    &:hover { border-color: var(--trazo); }
+    &:focus-visible { border-color: var(--cielo); }
+    option { background: var(--marino); color: var(--tinta); }
+  }
+}
+
+// Listas y tarjetas (mismo lenguaje que las tarjetas de pedido)
+.tb-lista { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.tb-tarjeta {
+  display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 14px;
+  border: 1px solid var(--trazo-suave); border-radius: 12px; background: var(--marino);
+  color: inherit; font: inherit; text-align: left; cursor: pointer;
+  transition: border-color 160ms ease, transform 160ms ease;
+  &:hover { border-color: var(--trazo); transform: translateY(-1px); }
+  &:active { transform: translateY(0); }
+  &:focus-visible { outline: 2px solid var(--cielo); outline-offset: 2px; }
+  &--fallo { cursor: default; border-color: rgba(229, 115, 128, 0.35); &:hover { transform: none; border-color: rgba(229, 115, 128, 0.35); } }
+  &__cab {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0;
+    strong { min-width: 0; font-size: 0.9rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; span { color: var(--tinta-3); font-weight: 500; } }
+    code {
+      flex: none; max-width: 48%; padding: 2px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.05);
+      font-family: inherit; font-size: 0.7rem; font-weight: 600; color: var(--tinta-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+  }
+  &__sub { margin-top: -6px; font-size: 0.78rem; color: var(--tinta-3); }
+  &__dos {
+    margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+    dt { font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--tinta-3); }
+    dd { margin: 2px 0 0; font-size: 0.8rem; color: var(--tinta); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  }
+}
+.tb-etiqueta {
+  flex: none; padding: 2px 9px; border-radius: 99px; font-size: 0.7rem; font-weight: 700;
+  background: rgba(255, 255, 255, 0.06); color: var(--tinta-2);
+  &--sede { background: rgba(255, 181, 71, 0.14); color: #FFB547; }
+}
+.tb-medidor {
+  display: flex; flex-direction: column; gap: 6px;
+  &__fila {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+    span { font-size: 0.68rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--tinta-3); }
+    strong { font-size: 0.8rem; font-weight: 700; color: var(--tinta); font-variant-numeric: tabular-nums; }
+  }
+  &__barra {
+    position: relative; height: 5px; border-radius: 5px; overflow: hidden; background: #22356A;
+    span { position: absolute; inset: 0; background: var(--cielo); transform-origin: left center; transition: transform 400ms cubic-bezier(0.23, 1, 0.32, 1); }
+    &--bajo span { background: #39D98A; }
+    &--medio span { background: #FFB547; }
+    &--alto span { background: #E57380; }
+  }
+  &__nota { font-size: 0.72rem; color: var(--tinta-3); font-variant-numeric: tabular-nums; }
+}
+@media (prefers-reduced-motion: reduce) { .tb-tarjeta { transition: none; &:hover { transform: none; } } }

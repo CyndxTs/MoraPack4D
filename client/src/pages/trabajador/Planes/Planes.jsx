@@ -77,7 +77,6 @@ export default function Planes() {
         onQuitar={(k) => aplicar({ ...aplicados, [k]: VACIOS[k] })}
         onLimpiar={() => aplicar(VACIOS)}
         onAplicar={() => aplicar()}
-        resumen={tabla.total != null ? `${tabla.total.toLocaleString("es-PE")} planes` : null}
       >
         <Campo label="Origen">
           <select value={borrador.origen} onChange={(e) => setBorrador({ ...borrador, origen: e.target.value })}>

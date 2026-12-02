@@ -37,22 +37,8 @@ export default function NuevoPedido() {
   })), [aeropuertos]);
 
   const elegido = aeropuertos.find((a) => a.codigo === destino);
-  const sedes = aeropuertos.filter((a) => a.esSede);
   const n = Number(cantidad);
   const cantidadValida = Number.isInteger(n) && n >= 1 && n <= maxPaquetes;
-
-  // Plazo: sede -> al instante; si hay una sede en su continente, plazo continental; si no, intercontinental
-  const plazo = useMemo(() => {
-    if (!elegido || !condiciones) return null;
-    if (elegido.esSede) return { titulo: "Entrega inmediata", detalle: "El destino es una sede de MoraPack: el pedido se entrega al registrarlo." };
-    const mismoContinente = sedes.some((s) => s.continente === elegido.continente);
-    const dias = mismoContinente ? condiciones.maxDiasEntregaIntracontinental : condiciones.maxDiasEntregaIntercontinental;
-    return {
-      titulo: `Llega en ${dias} ${dias === 1 ? "día" : "días"} como máximo`,
-      detalle: `${mismoContinente ? "Sale de una sede del mismo continente" : "Viaja desde otro continente"}. Luego tienes ${condiciones.maxHorasRecojo} h para recogerlo en ${elegido.ciudad}.`,
-      limite: Date.now() + dias * 86400000,
-    };
-  }, [elegido, condiciones, sedes]);
 
   // Instante máximo de entrega: el mayor plazo (mismo continente o entre continentes) desde ahora
   const maxDias = condiciones ? Math.max(condiciones.maxDiasEntregaIntracontinental ?? 0, condiciones.maxDiasEntregaIntercontinental ?? 0) : null;
@@ -110,10 +96,6 @@ export default function NuevoPedido() {
                 <button type="button" onClick={() => paso(1)} disabled={enviando || n >= maxPaquetes} aria-label="Uno más">+</button>
               </div>
             </Campo>
-            <div className="nuevo-pedido__precio campo--completo">
-              <span>{cantidadValida ? `${n} × ${usd(precio)}` : `Precio por producto: ${usd(precio)}`}</span>
-              <strong>{usd(total)}</strong>
-            </div>
             {error && <p className="modal2__error" role="alert">{error}</p>}
             <div className="nuevo-pedido__acciones">
               <button type="submit" className="boton boton--primario" disabled={!destino || !cantidadValida}>Confirmar pedido</button>
@@ -133,20 +115,10 @@ export default function NuevoPedido() {
                 <strong>{elegido ? elegido.ciudad : "—"}</strong>
               </div>
             </div>
+            <div className="nuevo-pedido__dato"><small>Precio por producto</small><strong>{usd(precio)}</strong></div>
             <div className="nuevo-pedido__dato"><small>Productos</small><strong>{cantidadValida ? n : "—"}</strong></div>
             <div className="nuevo-pedido__dato"><small>Total</small><strong>{cantidadValida ? usd(total) : "—"}</strong></div>
-            {plazo ? (
-              <div className="nuevo-pedido__plazo">
-                <strong>{plazo.titulo}</strong>
-                <span>{plazo.detalle}</span>
-                {plazo.limite && <span>Fecha límite aproximada: {formatFecha(plazo.limite)}</span>}
-              </div>
-            ) : (
-              <p className="nuevo-pedido__ayuda">Elige un destino para ver el plazo de entrega.</p>
-            )}
-            {sedes.length > 0 && (
-              <p className="nuevo-pedido__ayuda">Sedes de salida: {sedes.map((s) => s.ciudad).join(", ")}.</p>
-            )}
+            <div className="nuevo-pedido__dato"><small>Entrega máxima</small><strong>{maxEntregaMs != null ? formatFecha(maxEntregaMs) : "—"}</strong></div>
           </aside>
         </form>
       </div>

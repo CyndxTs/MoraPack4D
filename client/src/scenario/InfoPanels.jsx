@@ -147,7 +147,7 @@ export function OrderInfoPanel({ order, flights = [], simNowMs }) {
 }
 
 /* ========== AEROPUERTO ========== */
-export function AirportInfoPanel({ airport, vuelosSaliendo = [], vuelosLlegando = [], nowMs }) {
+export function AirportInfoPanel({ airport, vuelosSaliendo = [], vuelosLlegando = [], nowMs, lotesEnEspera = [] }) {
   const [tab, setTab] = useState("salidas");
   if (!airport) return null;
   const lista = tab === "salidas" ? vuelosSaliendo : vuelosLlegando;
@@ -166,6 +166,21 @@ export function AirportInfoPanel({ airport, vuelosSaliendo = [], vuelosLlegando 
 
       <section className="det-seccion">
         <Medidor etiqueta="Almacén" valor={airport.stockActual ?? 0} maximo={airport.capacidad || 0} />
+      </section>
+
+      <section className="det-seccion">
+        <h4>Lotes en espera <span>{lotesEnEspera.length}</span></h4>
+        {lotesEnEspera.length === 0 ? <p className="det-vacio">Ningún lote espera aquí ahora.</p> : (
+          <ul className="det-lista det-lista--espera">
+            {lotesEnEspera.slice(0, 40).map((l, i) => (
+              <li key={`${l.pedido}-${i}`}>
+                <span>{l.pedido} <small>→ {l.destino}</small></span>
+                <strong>{l.cantidad} u.</strong>
+                <em>{l.siguiente ? `${l.siguiente.codigo ?? "Vuelo"} · ${formatHora(l.siguiente.inicio)} → ${l.siguiente.destino}` : "Sin vuelo asignado"}</em>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <section className="det-seccion">

@@ -408,7 +408,7 @@ public class PedidoService {
             LocalDateTime fechaHoraFin = G4DUtility.Convertor.toAdmissible(request.getFechaHoraFin(), LocalDateTime.MAX);
             String linea;
             communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.INICIADO));
-            if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, new ProgressPayload("Leyendo archivo", lProcesadas, lTotales));
+            if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, importationService.lectura(progressDestination, lProcesadas, lTotales));
             while ((linea = br.readLine()) != null) {
                 linea = linea.replace("\uFEFF", "").trim();
                 if (!linea.isBlank()) {
@@ -474,7 +474,7 @@ public class PedidoService {
                     }
                 }
                 lProcesadas++;
-                if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, new ProgressPayload("Leyendo archivo", lProcesadas, lTotales));
+                if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, importationService.lectura(progressDestination, lProcesadas, lTotales));
                 if (pedidos.size() >= 500 || (lProcesadas == lTotales && !pedidos.isEmpty())) {
                     int quitados = this.quitarRepetidos(pedidos, tipoEscenario, omitirErrores, lProcesadas);
                     repetidos += quitados;

@@ -16,7 +16,6 @@ const CTA_POR_ROL = { CLIENTE: "Ver mis envíos", TRABAJADOR: "Ir a la operació
 const FOTO_SEDE = { SPIM: limaMora, EBCI: bruselasMora, UBBB: arzeMora };
 const PAIS_SEDE = { SPIM: "Perú", EBCI: "Bélgica", UBBB: "Azerbaiyán" };
 const CIUDAD_SEDE = { SPIM: "Lima", EBCI: "Bruselas", UBBB: "Bakú" };
-const CONTINENTE_SEDE = { SPIM: "América", EBCI: "Europa", UBBB: "Asia" };
 
 const PASOS = [
   ["Registras tu pedido", "Indicas el destino y la cantidad de paquetes. El pedido queda registrado al instante."],
@@ -52,20 +51,6 @@ export default function Home() {
               </>
             )}
           </div>
-          <dl className="hero__plazos">
-            <div><dt>Dentro del mismo continente</dt><dd>hasta 2 días</dd></div>
-            <div><dt>Entre continentes</dt><dd>hasta 3 días</dd></div>
-          </dl>
-        </div>
-
-        <div className="tablero" aria-label="Sedes de MoraPack">
-          {SEDES.map((s) => (
-            <div className="tablero__fila" key={s.codigo}>
-              <span className="tablero__codigo">{s.codigo}</span>
-              <span className="tablero__ciudad">{CIUDAD_SEDE[s.codigo]}</span>
-              <span className="tablero__estado">Sede {CONTINENTE_SEDE[s.codigo]}</span>
-            </div>
-          ))}
         </div>
       </section>
 

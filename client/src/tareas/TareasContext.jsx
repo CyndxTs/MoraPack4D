@@ -32,8 +32,6 @@ export const MAX_IMPORTACIONES = 5;
 export const MAX_SIMULACIONES = 5;
 export const ETIQUETA_TIPO = { PEDIDOS: "Pedidos", PLANES: "Planes de vuelo", EVENTOS: "Eventos", AEROPUERTOS: "Aeropuertos" };
 const RECURSO_TIPO = { PEDIDOS: "pedidos", PLANES: "planes", EVENTOS: "eventos", AEROPUERTOS: "aeropuertos" };
-// Tipos que guardan todo al final (leer y guardar son etapas separadas)
-const GUARDA_AL_FINAL = new Set(["AEROPUERTOS", "EVENTOS"]);
 // Una importación en cola puede pasar un buen rato sin noticias del server
 const SILENCIO_IMPORTACION_MS = 10 * 60 * 1000;
 
@@ -47,31 +45,28 @@ const guardarImportaciones = (lista) => {
   } catch { /* sin almacenamiento: solo se pierde el seguimiento tras un F5 */ }
 };
 
-// Avance general siempre creciente, aunque el server reinicie el contador en cada lote de 500
+// Avance general: el server lo calcula con las líneas del archivo (lo guardado sobre el total) y lo manda en cada
+// mensaje junto al lote actual, así general y detalle se mueven a la vez y se retoman igual tras volver a entrar.
 function avanzar(tarea, p) {
   const proceso = p?.proceso ?? "";
   const c = Number(p?.completado) || 0;
-  const t = Math.max(1, Number(p?.total) || 1);
-  const f = Math.min(1, c / t);
-  const alFinal = GUARDA_AL_FINAL.has(tarea.tipo);
+  const total = Number(p?.total) || 0;
   let general = tarea.general;
-  let leido = tarea.leido;
-  let lote = tarea.lote;
-  if (/^Cargando recursos/i.test(proceso)) general = Math.max(general, 1 + 3 * f);
-  else if (/^Leyendo/i.test(proceso)) {
-    leido = Math.max(leido, f);
-    general = Math.max(general, 4 + (alFinal ? 61 : 91) * leido);
-  } else if (/^Guardando/i.test(proceso)) {
-    const nuevoLote = tarea.proceso !== proceso || c < (tarea.completado ?? 0);
-    if (nuevoLote) lote += 1;
-    if (alFinal) general = Math.max(general, 65 + 34 * f);
-    else if (leido >= 1) general = Math.max(general, 95 + 4 * f);
-  }
-  return { ...tarea, general: Math.min(99, general), leido, lote, proceso, completado: c, total: Number(p?.total) || 0 };
+  if (typeof p?.general === "number") general = Math.max(general, p.general);
+  else if (/^Cargando recursos/i.test(proceso)) general = Math.max(general, 0);
+  return {
+    ...tarea,
+    general: Math.min(99, general),
+    lote: Number(p?.lote) || tarea.lote,
+    lotes: Number(p?.lotes) || tarea.lotes,
+    proceso,
+    completado: c,
+    total,
+  };
 }
 
 const nuevaImportacion = ({ id, nombre, tipo, inicio, general = 0, proceso = "En cola" }) => ({
-  id, nombre, tipo, inicio: inicio ?? Date.now(), estado: "cargando", general, leido: 0, lote: 0, proceso, completado: 0, total: 0,
+  id, nombre, tipo, inicio: inicio ?? Date.now(), estado: "cargando", general, lote: 0, lotes: 0, proceso, completado: 0, total: 0,
 });
 
 export function TareasProvider({ children }) {
@@ -178,11 +173,11 @@ export function TareasProvider({ children }) {
     let vivo = true;
     let mostrar = true;
     try { mostrar = localStorage.getItem(STORAGE_VERIFICAR_SALUD) !== "0"; } catch { /* nada */ }
-    const AVISO = "No se podrán realizar conexiones mientras se comprueba la salud del servidor.";
+    const AVISO = "No se podrán realizar conexiones mientras se analiza el estado del servidor.";
     if (mostrar) ponerTarea("salud", { titulo: "Comprobando el servidor…", detalle: AVISO, estado: "cargando", orden: 0 });
     // Render tarda en despertar: si no responde rápido se avisa que puede demorar
     const lento = setTimeout(() => {
-      if (vivo && mostrar) ponerTarea("salud", { titulo: "Iniciando el servidor y la base de datos…", detalle: `Puede tardar hasta un minuto. ${AVISO}` });
+      if (vivo && mostrar) ponerTarea("salud", { titulo: "Iniciando el servidor y la base de datos…", detalle: AVISO });
     }, 5000);
     consultarSalud().then(({ ok, verificarSalud }) => {
       clearTimeout(lento);
@@ -192,7 +187,7 @@ export function TareasProvider({ children }) {
       }
       if (!mostrar) return;
       if (ok) ponerTarea("salud", { titulo: "Servidor listo", detalle: "La base de datos está activa.", estado: "ok" });
-      else ponerTarea("salud", { titulo: "El servidor está desactivado", detalle: "El servidor está desactivado y debe reiniciarse. Intenta de nuevo en unos minutos.", estado: "error" });
+      else ponerTarea("salud", { titulo: "El servidor está desactivado", detalle: "El servidor no respondió a tiempo: está desactivado o reiniciándose. Intenta de nuevo en unos minutos.", estado: "error" });
     });
     return () => { vivo = false; clearTimeout(lento); };
   }, [ponerTarea]);
@@ -246,9 +241,12 @@ export function TareasProvider({ children }) {
         const { estadoEjecucion, estadoFinalizacion, mensaje } = normalizarEstado(status);
         const meta = leerMeta(id);
         if (!meta) return;
-        if (estadoEjecucion === "INICIADO" && !meta.realInicioMs) actualizarMetaGuardada(id, { realInicioMs: Date.now() });
+        if (estadoEjecucion === "INICIADO" && estadoFinalizacion === "COLAPSO") {
+          // Colapso: la simulación sigue corriendo hasta su plazo
+          if (!meta.colapso) actualizarMetaGuardada(id, { colapso: mensaje || true, ...(meta.realInicioMs ? {} : { realInicioMs: Date.now() }) });
+        } else if (estadoEjecucion === "INICIADO" && !meta.realInicioMs) actualizarMetaGuardada(id, { realInicioMs: Date.now() });
         else if (estadoEjecucion === "DETENIDO" && !meta.terminada) {
-          actualizarMetaGuardada(id, { terminada: estadoFinalizacion ?? "EXITOSO", ...(mensaje ? { mensajeColapso: mensaje } : {}) });
+          actualizarMetaGuardada(id, { terminada: estadoFinalizacion ?? "EXITOSO", ...(mensaje ? { mensajeColapso: mensaje } : {}), ...(estadoFinalizacion === "COLAPSO" ? { colapso: mensaje || meta.colapso || true } : {}) });
         }
       }));
       quitar.push(suscribir(`/topic/exportation-${id}`, (archivo) => {
@@ -310,7 +308,7 @@ export function TareasProvider({ children }) {
       const e = estadoDeSimulacion(s, ahora);
       // "cierre" ya cuenta como completada para el usuario (check + X), aunque el server siga generando el reporte
       const estado = e.fase === "cierre" ? "ok"
-        : e.fase === "fin" ? (e.resultado === "EXITOSO" ? "ok" : e.resultado === "FORZADO" ? "aviso" : "error")
+        : e.fase === "fin" ? (e.resultado === "EXITOSO" ? "ok" : e.resultado === "ERRONEO" ? "error" : "aviso")
           : "cargando";
       lista.push({ id: s.id, clase: "simulacion", meta: s, ...e, estado });
     });

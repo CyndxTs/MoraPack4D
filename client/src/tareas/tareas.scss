@@ -145,7 +145,7 @@
   }
   &__nota { font-size: 0.82rem !important; color: #FFB547 !important; }
   &__acciones { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
-  .boton--peligro { color: #fff; background: #D9465A; &:hover { background: #E85A6D; } }
+  .boton--peligro { color: #fff; background: #B8505D; &:hover { background: #C65D6A; } }
 }
 
 @keyframes imp-entrada { from { opacity: 0; transform: translateY(16px) scale(0.97); } to { opacity: 1; transform: none; } }
@@ -165,3 +165,5 @@
 }
 
 .imp-item__lote { font-size: 0.72rem; color: #EAF0FF; font-variant-numeric: tabular-nums; }
+.imp-item--colapso .imp-item__tipo { color: #FFB547; }
+.imp-item--colapso .imp-barra span { background: #FFB547; }

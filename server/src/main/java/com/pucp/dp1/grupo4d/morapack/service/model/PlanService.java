@@ -177,7 +177,7 @@ public class PlanService {
             planRepository.findAllClavesDeRuta().forEach(f -> clavesExistentes.add(claveDePlan((String) f[0], (String) f[1], f[2])));
             int omitidos = 0, importados = 0;
             String linea;
-            if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, new ProgressPayload("Leyendo archivo", lProcesadas, lTotales));
+            if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, importationService.lectura(progressDestination, lProcesadas, lTotales));
             communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.INICIADO));
             while ((linea = br.readLine()) != null) {
                 linea = linea.trim();
@@ -219,7 +219,7 @@ public class PlanService {
                     }
                 }
                 lProcesadas++;
-                if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, new ProgressPayload("Leyendo archivo", lProcesadas, lTotales));
+                if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, importationService.lectura(progressDestination, lProcesadas, lTotales));
                 if(planes.size() >= 500) {
                     importationService.batchSave(planes, progressDestination, "planes de vuelo");
                     System.out.printf("[<] PLANES IMPORTADOS! ('%d')%n", planes.size());

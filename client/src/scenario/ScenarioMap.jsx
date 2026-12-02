@@ -6,8 +6,17 @@ import { AirportTooltipContent, PlaneTooltipContent } from "./MapTooltips";
 import { airportIcon, planeIcon } from "./mapIcons";
 import Basemap from "./Basemap";
 
+// Clic "de salida" sobre el mapa. Arrastrar no dispara click en Leaflet; el doble clic (zoom) dispara dos
+// clicks y luego dblclick, así que se espera un momento y se cancela si llega el dblclick.
 function ClickHandler({ onMapClick }) {
-  useMapEvent("click", () => onMapClick());
+  const pendiente = React.useRef(null);
+  useMapEvent("click", () => {
+    clearTimeout(pendiente.current);
+    pendiente.current = setTimeout(() => onMapClick(), 280);
+  });
+  useMapEvent("dblclick", () => clearTimeout(pendiente.current));
+  useMapEvent("zoomstart", () => clearTimeout(pendiente.current));
+  React.useEffect(() => () => clearTimeout(pendiente.current), []);
   return null;
 }
 
@@ -30,7 +39,7 @@ export default function ScenarioMap({
   airports, activeFlights, mostrarVuelos = true,
   hubColorMap, highlightedFlights, highlightedAirportCode,
   openTooltip, setOpenTooltip,
-  vuelosDeAeropuerto, getOrdersForFlight,
+  vuelosDeAeropuerto, getOrdersForFlight, lotesDeAeropuerto,
   onAirportClick, onFlightClick, onMapClick,
 }) {
   useTooltipSinPropagacion(".airport-tooltip", openTooltip?.code);
@@ -74,6 +83,7 @@ export default function ScenarioMap({
                   vuelosQueSalen={vuelos.salen}
                   vuelosQueLlegan={vuelos.llegan}
                   getOrdersForFlight={getOrdersForFlight}
+                  lotesEnEspera={lotesDeAeropuerto ? lotesDeAeropuerto(ap.code) : []}
                   onOpenPanel={() => onAirportClick(ap)}
                 />
               </Tooltip>

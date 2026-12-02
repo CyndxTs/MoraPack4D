@@ -8,7 +8,10 @@ import { SimulationLoadingOverlay } from "../../../components/UI/ui";
 import DashboardModal from "../Operacion/DashboardModal";
 import { conTarea } from "../../../tareas/bus";
 import { obtenerAeropuertos, obtenerParametros } from "../../../api/catalogos";
-import { detenerSimulacion, iniciarSimulacion, obtenerEstadoSimulacion, olvidarSimulacion } from "../../../api/escenarios";
+import { CARPETA_EXPORTACION, detenerSimulacion, iniciarExportacion, iniciarSimulacion, nombreDeReporte, obtenerEstadoSimulacion, olvidarSimulacion } from "../../../api/escenarios";
+import { esperarExportacion, prepararSeguimientoDeExportaciones } from "../../../realtime/exportaciones";
+import { Confirmacion } from "../../../components/Gestion/Gestion";
+import { escuchar } from "../../../auth/eventos";
 import { useAuth } from "../../../auth/AuthContext";
 import { MAX_SIMULACIONES, useTareaMientras, useTareas } from "../../../tareas/TareasContext";
 import ReporteModal from "../../../components/Reporte/ReporteModal";
@@ -22,7 +25,7 @@ import { borrarSimulacion, guardarMeta, guardarSolucion, leerMeta, leerSolucion,
 const BASE = "/trabajador/simulacion";
 
 const ESTADO_TEXTO = {
-  EXITOSO: "Finalizada", COLAPSO: "Colapso logístico", FORZADO: "Detenida", ERRONEO: "Error en el server",
+  EXITOSO: "Completada", COLAPSO: "Completada con colapso", FORZADO: "Detenida", ERRONEO: "Error en el server",
 };
 
 /**
@@ -52,14 +55,21 @@ export default function Simulacion() {
   const [configAbierta, setConfigAbierta] = useState(false);
   const [iniciando, setIniciando] = useState(false);
   const [reporteAbierto, setReporteAbierto] = useState(false);
-  const [dashboard, setDashboard] = useState(null); // null | "vivo" | "final"
   const metaRef = useRef(meta);
   metaRef.current = meta;
 
+  // Se mezcla con lo guardado (el panel global también escribe la meta, p. ej. al detectar un colapso)
   const actualizarMeta = useCallback((cambios) => {
     const id = idTransaccion;
-    setMeta((prev) => (prev ? guardarMeta(id, { ...prev, ...(typeof cambios === "function" ? cambios(prev) : cambios) }) : prev));
+    setMeta((prev) => {
+      const base = leerMeta(id) ?? prev;
+      return base ? guardarMeta(id, { ...base, ...(typeof cambios === "function" ? cambios(base) : cambios) }) : prev;
+    });
   }, [idTransaccion]);
+  useEffect(() => escuchar("simulaciones", () => {
+    const m = leerMeta(idTransaccion);
+    if (m) setMeta((prev) => (JSON.stringify(prev) === JSON.stringify(m) ? prev : m));
+  }), [idTransaccion]);
 
   // ---------------- Reloj simulado ----------------
   const calcularAhora = useCallback(() => {
@@ -122,7 +132,6 @@ export default function Simulacion() {
     setMeta(m);
     setEscenario((prev) => limpiarEscenario(prev));
     setReporteAbierto(false);
-    setDashboard(null);
     if (!idTransaccion) return undefined;
     if (!m) {
       notify("warning", "No se encontraron los datos de esa simulación en este navegador.");
@@ -148,9 +157,13 @@ export default function Simulacion() {
     const offEst = suscribir(`/topic/simulation-status-${idTransaccion}`, (status) => {
       const { estadoEjecucion, estadoFinalizacion, mensaje } = normalizarEstado(status);
       if (estadoEjecucion === "INICIADO") {
-        if (!metaRef.current?.realInicioMs) actualizarMeta({ realInicioMs: Date.now() });
+        const cambios = {};
+        if (!metaRef.current?.realInicioMs) cambios.realInicioMs = Date.now();
+        // Colapso: la simulación sigue hasta su plazo; el Dashboard se abre solo la primera vez
+        if (estadoFinalizacion === "COLAPSO") cambios.colapso = mensaje || metaRef.current?.colapso || true;
+        if (Object.keys(cambios).length) actualizarMeta(cambios);
       } else if (estadoEjecucion === "DETENIDO") {
-        actualizarMeta({ terminada: estadoFinalizacion ?? "EXITOSO", ...(mensaje ? { mensajeColapso: mensaje } : {}) });
+        actualizarMeta({ terminada: estadoFinalizacion ?? "EXITOSO", ...(estadoFinalizacion === "COLAPSO" ? { colapso: mensaje || metaRef.current?.colapso || true } : {}) });
       }
     });
     const offRep = suscribir(`/topic/exportation-${idTransaccion}`, (archivo) => {
@@ -166,10 +179,11 @@ export default function Simulacion() {
         if (!metaRef.current?.realInicioMs) actualizarMeta({ realInicioMs: Date.now() });
         setEscenario((prev) => aplicarSolucion(prev, estado.solucion, ahora(), { acumular: true }));
       }
+      if (estado.colapso && !metaRef.current?.colapso) actualizarMeta({ colapso: estado.colapso });
       if (estado.enCurso === false && estado.existe !== false && !metaRef.current?.terminada) {
         actualizarMeta({
           terminada: estado.estadoFinalizacion ?? "EXITOSO",
-          ...(estado.mensaje ? { mensajeColapso: estado.mensaje } : {}),
+          ...(estado.estadoFinalizacion === "COLAPSO" ? { colapso: estado.mensaje || true } : {}),
           ...(estado.reporte?.nombre ? { reporte: { nombre: estado.reporte.nombre, ruta: estado.reporte.ruta } } : {}),
         });
       } else if (estado.reporte?.nombre && !metaRef.current?.reporte) {
@@ -181,24 +195,38 @@ export default function Simulacion() {
   }, [idTransaccion, navigate, notify, actualizarMeta]);
 
   // ---------------- Fin visual: pasó la fecha fin y ya no hay vuelos -> se congela el reloj ----------------
-  // No espera al server: tras el fin todavía desaloja unos días simulados de plazos antes de dar la semana por
-  // terminada y generar el reporte (el modal del reporte se abre solo cuando llega)
+  // Se usa el reloj recién calculado con la meta actual: justo al cambiar de simulación, 'nowMs' todavía puede ser
+  // la hora real (y daría por terminada una simulación que sigue corriendo)
   const hayVuelosPendientes = useMemo(() => escenario.flights.some((f) => nowMs < f.endMs), [escenario.flights, nowMs]);
   useEffect(() => {
-    if (!meta || meta.congeladoEn || !meta.realInicioMs) return;
-    if (meta.terminada === "COLAPSO" || meta.terminada === "FORZADO") return;
-    if (nowMs >= meta.finMs && !hayVuelosPendientes) {
-      actualizarMeta({ congeladoEn: nowMs });
+    if (!meta || meta.congeladoEn || !meta.realInicioMs || meta.terminada === "FORZADO") return;
+    const ahoraSim = calcularAhora();
+    if (ahoraSim >= meta.finMs && !escenario.flights.some((f) => ahoraSim < f.endMs)) {
+      actualizarMeta({ congeladoEn: Math.min(ahoraSim, Math.max(meta.finMs, ahoraSim)) });
     }
-  }, [meta, nowMs, hayVuelosPendientes, actualizarMeta, notify]);
+  }, [meta, nowMs, hayVuelosPendientes, escenario.flights, calcularAhora, actualizarMeta]);
 
-  // Simulación terminada en pantalla (al terminar, al volver a ella o con «Ver» del panel): su Dashboard de Estado
-  // final se abre solo. Cerrarlo termina la tarea de la simulación.
-  const terminadaVisual = !!meta && (!!meta.congeladoEn || ["COLAPSO", "FORZADO", "ERRONEO"].includes(meta.terminada));
+  // ---------------- Dashboard de Estado ----------------
+  //  vivo:    en curso sin colapso. Cerrarlo es "seguir viendo".
+  //  colapso: en curso con colapso. Se abre solo la primera vez; cerrarlo (X/afuera) o "Finalizar" pide confirmar.
+  //  final:   terminó su plazo. Se abre solo; cerrarlo o "Finalizar" pide confirmar y termina la simulación.
+  // Si estaba abierto, sigue abierto al volver a esta simulación (se guarda en su meta).
+  const terminadaVisual = !!meta && (!!meta.congeladoEn || meta.terminada === "ERRONEO");
+  const enColapso = !!meta?.colapso || meta?.terminada === "COLAPSO";
+  const modoDashboard = terminadaVisual ? "final" : enColapso ? "colapso" : "vivo";
+  const dashboardAbierto = !!meta?.dashboard && (!!meta?.realInicioMs || !!meta?.terminada);
   useEffect(() => {
-    if (terminadaVisual) setDashboard("final");
-    else setDashboard((d) => (d === "final" ? null : d));
-  }, [terminadaVisual, idTransaccion, estadoRuta?.dashboard]);
+    if (!meta || !meta.realInicioMs) return;
+    if (terminadaVisual && !meta.finalVisto) actualizarMeta({ finalVisto: true, dashboard: true });
+    else if (enColapso && !terminadaVisual && !meta.colapsoVisto) actualizarMeta({ colapsoVisto: true, dashboard: true });
+  }, [meta, terminadaVisual, enColapso, actualizarMeta]);
+  const abrirDashboard = () => actualizarMeta({ dashboard: true });
+  const cerrarDashboardSinFinalizar = () => actualizarMeta({ dashboard: false });
+  const [confirmarFin, setConfirmarFin] = useState(false);
+  const intentarCerrarDashboard = () => {
+    if (modoDashboard === "vivo") cerrarDashboardSinFinalizar();
+    else setConfirmarFin(true);
+  };
 
   // ---------------- Acciones ----------------
   const onIniciar = async ({ inicioMs, finMs, multiplicador, salto, parametros }) => {
@@ -234,31 +262,38 @@ export default function Simulacion() {
     navigate(BASE, { replace: true, state: { nueva: true } });
   };
 
-  // Detener la simulación en curso: el server la cierra (FORZADO) y se abre su Dashboard de Estado final
-  const [deteniendo, setDeteniendo] = useState(false);
-  const detenerActual = async () => {
-    const id = idTransaccion;
-    if (!id || !meta) return;
-    if (terminadaVisual) { setDashboard("final"); return; }
-    setDeteniendo(true);
-    try {
-      await conTarea({ titulo: "Deteniendo la simulación", tituloOk: "Simulación detenida" }, () => detenerSimulacion(id));
-      actualizarMeta((m) => ({ terminada: m.terminada ?? "FORZADO" }));
-    } catch { /* el error queda en la tarea del panel */ } finally { setDeteniendo(false); }
-  };
-
-  // Cerrar el Dashboard final termina la simulación para el usuario (se borra su reporte del server)
-  const cerrarDashboard = () => {
-    if (dashboard !== "final") { setDashboard(null); return; }
-    setDashboard(null);
+  // Finalizar: termina la tarea (se detiene en el server si sigue corriendo y se borra su reporte)
+  const finalizar = () => {
+    setConfirmarFin(false);
+    setConfirmarDetener(false);
     setReporteAbierto(false);
     if (idTransaccion) descartarSimulacion(idTransaccion);
     navigate(BASE, { replace: true, state: { nueva: true } });
   };
+  // "Detener Simulación Actual": confirma y la finaliza (sin abrir el Dashboard)
+  const [confirmarDetener, setConfirmarDetener] = useState(false);
 
-  const abrirReporte = () => { if (metaRef.current?.reporte) setReporteAbierto(true); };
+  // Reporte bajo demanda desde el Dashboard. Terminada y ya generado: se reutiliza (el server tampoco lo regenera).
+  const [generando, setGenerando] = useState(false);
+  const generarReporte = async () => {
+    const id = idTransaccion;
+    if (!id || generando) return;
+    if (metaRef.current?.reporte && metaRef.current?.terminada) { setReporteAbierto(true); return; }
+    setGenerando(true);
+    try {
+      await conTarea({ titulo: "Generando reporte de la simulación", tituloOk: "Reporte de la simulación listo" }, async () => {
+        await prepararSeguimientoDeExportaciones();
+        const idExportacion = await iniciarExportacion(id, "SIMULACION");
+        const fin = await esperarExportacion(idExportacion);
+        if (fin.estadoFinalizacion === "ERRONEO") throw new Error("El server no pudo generar el reporte.");
+        return { mensaje: "Se abrió la vista previa." };
+      });
+      actualizarMeta({ reporte: { nombre: nombreDeReporte("SIMULACION", id), ruta: CARPETA_EXPORTACION } });
+      setReporteAbierto(true);
+    } catch { /* el error queda en la tarea del panel */ } finally { setGenerando(false); }
+  };
 
-  // Enviado por correo: el server ya borró los archivos. Si no, se borran al cerrar el Dashboard final.
+  // Enviado por correo: el server ya borró los archivos. Si no, se borran al finalizar la simulación.
   const cerrarReporte = ({ enviado }) => {
     setReporteAbierto(false);
     if (enviado) actualizarMeta({ reporte: null });
@@ -266,43 +301,49 @@ export default function Simulacion() {
 
   // ---------------- UI ----------------
   const esperandoPrimerBloque = !!meta && !meta.realInicioMs && !meta.terminada;
-  const colapso = meta?.terminada === "COLAPSO";
 
   const controles = (
     <ControlsDropdown defaultOpen>
       <AccionesControles>
         <button type="button" className="boton boton--primario" onClick={meta ? nuevaSimulacion : abrirConfiguracion} disabled={preparando || !parametrosBase}
           title={preparando ? "Preparando el entorno de simulación…" : undefined}>Iniciar Nueva Simulación</button>
-        {meta && <button type="button" className="boton boton--fantasma" onClick={() => setDashboard(terminadaVisual ? "final" : "vivo")} disabled={!meta.realInicioMs && !meta.terminada}>Mostrar Dashboard de Estado</button>}
-        {meta && <button type="button" className="boton boton--peligro" onClick={detenerActual} disabled={deteniendo}>{deteniendo ? "Deteniendo..." : "Detener Simulación Actual"}</button>}
+        {meta && <button type="button" className="boton boton--fantasma" onClick={abrirDashboard} disabled={!meta.realInicioMs && !meta.terminada}>Mostrar Dashboard de Estado</button>}
+        {meta && <button type="button" className="boton boton--peligro" onClick={() => setConfirmarDetener(true)}>Detener Simulación Actual</button>}
       </AccionesControles>
       <TablaTiempos filas={[
         [`Simulación (${zonaCorta()})`, meta ? formatFecha(nowMs, true) : "—", "cielo"],
         ["Transcurrido (simulado)", meta ? formatDuration((nowMs - meta.inicioMs) / 1000) : "—"],
-        ["Estado", !meta ? "Sin simulación" : meta.terminada ? ESTADO_TEXTO[meta.terminada] ?? meta.terminada : meta.congeladoEn ? "Completada · generando reporte" : meta.realInicioMs ? "En curso" : "Iniciando..."],
+        ["Estado", !meta ? "Sin simulación" : terminadaVisual ? (ESTADO_TEXTO[meta.terminada] ?? "Completada") : meta.realInicioMs ? (enColapso ? "En curso · colapso" : "En curso") : "Iniciando..."],
         [`Hora actual (${zonaCorta()})`, formatFecha(Date.now(), true), "tenue"],
         ["Cronómetro (real)", meta?.realInicioMs ? formatDuration((nowMs - meta.inicioMs) / meta.multiplicador / 1000) : "—"],
       ]} />
     </ControlsDropdown>
   );
 
-  const overlays = colapso && !dashboard ? (
+  const overlays = enColapso && !dashboardAbierto ? (
     <div className="system-collapse-alert"><span>⚠️ SISTEMA EN ESTADO DE COLAPSO</span></div>
   ) : null;
 
-  const alertaColapso = colapso ? {
-    titulo: "Colapso logístico detectado",
-    mensaje: `${meta?.mensajeColapso || "Hay pedidos que ya no pueden entregarse dentro de su plazo."} (${escenario.noAtendidos.length} sin atender en el último bloque)`,
-  } : meta?.terminada === "ERRONEO" ? { titulo: "La simulación terminó con error", mensaje: meta?.mensajeColapso || "El server no pudo completar la simulación." } : null;
+  const textoColapso = typeof meta?.colapso === "string" ? meta.colapso : "Hay pedidos que ya no pueden entregarse dentro de su plazo.";
+  const alertaColapso = meta?.terminada === "ERRONEO" ? { titulo: "La simulación terminó con error", mensaje: meta?.mensajeColapso || "El server no pudo completar la simulación." }
+    : enColapso ? {
+      titulo: terminadaVisual ? "La simulación terminó en estado de colapso" : "Sistema en estado de colapso",
+      mensaje: `${textoColapso} ${terminadaVisual ? "" : "La simulación sigue hasta el fin de su plazo. "}(${escenario.noAtendidos.length} sin atender en el último bloque)`,
+    } : null;
   const subtituloDashboard = !meta ? null
-    : dashboard === "final"
-      ? `Simulación ${ESTADO_TEXTO[meta.terminada]?.toLowerCase() ?? "completada"} · ${formatFecha(meta.inicioMs)} → ${formatFecha(meta.finMs)} (${zonaCorta()}). Al cerrar, la simulación termina y su reporte se borra.`
+    : modoDashboard === "final"
+      ? `Simulación ${(ESTADO_TEXTO[meta.terminada] ?? "completada").toLowerCase()} · ${formatFecha(meta.inicioMs)} → ${formatFecha(meta.finMs)} (${zonaCorta()}).`
       : `Simulación en curso · ${formatFecha(nowMs, true)} (${zonaCorta()}).`;
-  const accionesDashboard = dashboard === "final"
-    ? (meta?.reporte
-      ? <button type="button" className="boton boton--primario" onClick={abrirReporte}>Ver Reporte</button>
-      : <><button type="button" className="boton boton--primario" disabled>Generando reporte...</button><small>El server está cerrando la semana.</small></>)
-    : <small>El reporte se genera al terminar la simulación.</small>;
+  const botonReporte = (
+    <button type="button" className="boton boton--primario" onClick={generarReporte} disabled={generando}>{generando ? "Generando reporte..." : "Generar Reporte"}</button>
+  );
+  const accionesDashboard = (
+    <>
+      {botonReporte}
+      {modoDashboard === "colapso" && <button type="button" className="boton boton--fantasma" onClick={cerrarDashboardSinFinalizar}>Seguir viendo</button>}
+      {modoDashboard !== "vivo" && <button type="button" className="boton boton--peligro" onClick={() => setConfirmarFin(true)}>Finalizar simulación</button>}
+    </>
+  );
 
   return (
     <ScenarioWorkspace escenario={escenario} nowMs={nowMs} controles={controles} overlays={overlays} mostrarVuelos={!!meta?.realInicioMs}>
@@ -318,15 +359,28 @@ export default function Simulacion() {
         />
       )}
 
-      {dashboard && meta && (
-        <DashboardModal escenario={escenario} nowMs={nowMs} onClose={cerrarDashboard}
-          subtitulo={subtituloDashboard} alerta={alertaColapso} acciones={accionesDashboard} />
+      {dashboardAbierto && meta && (
+        <DashboardModal escenario={escenario} nowMs={nowMs} onClose={intentarCerrarDashboard}
+          subtitulo={subtituloDashboard} alerta={alertaColapso} acciones={accionesDashboard}
+          textoCerrar={modoDashboard === "vivo" ? "Seguir viendo" : null} />
+      )}
+      {confirmarFin && (
+        <Confirmacion titulo="¿Finalizar la simulación?" accion="Finalizar simulación" peligro
+          mensaje={modoDashboard === "final"
+            ? "Al cerrar el Dashboard de Estado la simulación finalizará: se quita de tus tareas y su reporte se borra del server."
+            : "La simulación se detendrá en el server, se quitará de tus tareas y su reporte se borrará. Si quieres seguir viéndola, elige «Seguir viendo»."}
+          onConfirmar={finalizar} onCerrar={() => setConfirmarFin(false)} />
+      )}
+      {confirmarDetener && (
+        <Confirmacion titulo="¿Detener la simulación actual?" accion="Detener simulación" peligro
+          mensaje="La simulación se detendrá en el server, se quitará de tus tareas y su reporte se borrará. No se puede deshacer."
+          onConfirmar={finalizar} onCerrar={() => setConfirmarDetener(false)} />
       )}
 
       {reporteAbierto && meta?.reporte && (
         <ReporteModal
-          titulo={colapso ? "Reporte del colapso" : "Reporte de la simulación"}
-          descripcion={colapso ? "La simulación se detuvo por colapso logístico." : "La simulación terminó. El reporte se borra del server al cerrar su Dashboard de Estado."}
+          titulo="Reporte de la simulación"
+          descripcion={`${enColapso ? "Incluye el estado de colapso. " : ""}El reporte se borra del server al finalizar la simulación.`}
           archivo={meta.reporte}
           onCerrar={cerrarReporte}
         />

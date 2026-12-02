@@ -16,7 +16,7 @@
   &__acciones { display: flex; gap: 10px; flex-wrap: wrap; }
 }
 
-.boton--peligro { color: #fff; background: #D9465A; &:hover { background: #E85A6D; } }
+.boton--peligro { color: #fff; background: #B8505D; &:hover { background: #C65D6A; } }
 .boton:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 .boton svg { flex: none; }
 
@@ -106,7 +106,7 @@
 
 // Modal
 .modal2 {
-  position: fixed; inset: 0; z-index: 2000;
+  position: fixed; inset: 0; z-index: 2550; // sobre el Dashboard de Estado (2500): su reporte y confirmaciones se abren encima
   display: grid; place-items: center; padding: 16px; overflow-y: auto;
   background: rgba(4, 8, 22, 0.7); backdrop-filter: blur(3px);
   animation: auth-fondo 160ms ease-out;
@@ -254,10 +254,11 @@
   & + & { margin-top: 16px; }
 }
 .rejilla-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; @media (max-width: 980px) { grid-template-columns: 1fr; } }
+// Acciones a la izquierda: a la derecha queda el panel global de tareas
 .barra-guardar {
-  position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: flex-end; gap: 12px;
+  position: sticky; bottom: 0; z-index: 5; display: flex; align-items: center; justify-content: flex-start; gap: 12px;
   margin-top: 18px; padding: 14px 0; background: linear-gradient(transparent, var(--abismo) 40%);
-  span { color: var(--tinta-3); font-size: 0.86rem; margin-right: auto; }
+  span { color: var(--tinta-3); font-size: 0.86rem; }
 }
 details.avanzado {
   summary { cursor: pointer; font-weight: 650; list-style: none; display: flex; align-items: center; gap: 8px;
@@ -350,3 +351,9 @@ details.avanzado {
 }
 .barra-guardar__error { color: #FF8A95 !important; }
 .accion-tabla:disabled { opacity: 0.38; cursor: not-allowed; &:hover { border-color: var(--trazo); color: var(--tinta); background: transparent; } }
+// Deshabilitar / cancelar: rojo, pero apagado (énfasis sin gritar)
+.accion-tabla--peligro {
+  border-color: rgba(229, 115, 128, 0.45); background: rgba(229, 115, 128, 0.14); color: #F2A0A9;
+  &:hover { border-color: rgba(229, 115, 128, 0.7); background: rgba(229, 115, 128, 0.24); color: #FFC2C8; }
+  &:disabled { background: transparent; border-color: rgba(229, 115, 128, 0.25); color: #B9848A; opacity: 0.5; &:hover { background: transparent; color: #B9848A; border-color: rgba(229, 115, 128, 0.25); } }
+}

@@ -28,16 +28,33 @@ export function BarraNodos({ nodos = [], avance = 0, compacta = false }) {
   );
 }
 
+// Progreso del pedido en %: productos ponderados por lo que ya volaron de su ruta
+export function BarraProgreso({ valor = 0 }) {
+  const pct = Math.round(Math.max(0, Math.min(1, valor)) * 100);
+  return (
+    <div className="tarjeta-pedido__progreso">
+      <div className="tarjeta-pedido__progreso-fila"><span>Progreso</span><strong>{pct}%</strong></div>
+      <div className="tarjeta-pedido__progreso-barra" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+        <span style={{ transform: `scaleX(${pct / 100})` }} />
+      </div>
+    </div>
+  );
+}
+
+const estadoLote = (l) => (l.vuelo ? `Volando en ${l.vuelo}` : l.entregadoEn ? `Llegó a ${l.entregadoEn}`
+  : l.esperaEn ? `${l.enOrigen ? "Por salir de" : "Esperando en"} ${l.esperaEn}${l.siguiente?.inicio != null ? ` · sale ${formatFecha(l.siguiente.inicio)}` : ""}` : "Planificado");
+
 /**
  * Tarjeta de pedido (cliente y trabajador):
  *   Pedido <código>  <estado>
- *   Generación | Procesamiento
- *   barra con nodos
- *   Última salida | Próxima llegada
- *   [Ver distribución por lote] [acción]
+ *   productos → destino
+ *   Generación | Vencimiento
+ *   Progreso (%)
+ *   [Ver distribución]: por lote, su ruta con nodos y Última salida | Próxima llegada
  */
-export default function TarjetaPedido({ codigo, estado, subtitulo, generacionMs, procesamientoMs, ruta, seleccionado, nuevo, onClick, accion }) {
+export default function TarjetaPedido({ codigo, estado, subtitulo, generacionMs, vencimientoMs, progreso = 0, ruta, seleccionado, nuevo, onClick, accion }) {
   const [detalle, setDetalle] = useState(false);
+  const lotes = ruta?.lotes ?? [];
   return (
     <li className={`tarjeta-pedido${seleccionado ? " is-seleccionado" : ""}${nuevo ? " is-nuevo" : ""}`}>
       <button type="button" className="tarjeta-pedido__cuerpo" onClick={onClick} aria-pressed={!!seleccionado}>
@@ -48,38 +65,34 @@ export default function TarjetaPedido({ codigo, estado, subtitulo, generacionMs,
         {subtitulo && <span className="tarjeta-pedido__sub">{subtitulo}</span>}
         <dl className="tarjeta-pedido__dos">
           <div><dt>Generación</dt><dd>{fecha(generacionMs)}</dd></div>
-          <div><dt>Procesamiento</dt><dd>{procesamientoMs != null ? fecha(procesamientoMs) : "Pendiente"}</dd></div>
+          <div><dt>Vencimiento</dt><dd>{vencimientoMs != null ? fecha(vencimientoMs) : "Pendiente"}</dd></div>
         </dl>
-        {ruta?.nodos?.length > 0 && <BarraNodos nodos={ruta.nodos} avance={ruta.avance} />}
-        {ruta && (
-          <dl className="tarjeta-pedido__dos">
-            <div><dt>Última salida</dt><dd>{fecha(ruta.ultimaSalida)}</dd></div>
-            <div><dt>Próxima llegada</dt><dd>{fecha(ruta.proximaLlegada)}</dd></div>
-          </dl>
-        )}
+        <BarraProgreso valor={progreso} />
       </button>
-      {(ruta?.lotes?.length > 0 || accion) && (
+      {(lotes.length > 0 || accion) && (
         <div className="tarjeta-pedido__pie">
-          {ruta?.lotes?.length > 0 && (
+          {lotes.length > 0 && (
             <button type="button" className="tarjeta-pedido__ver" aria-expanded={detalle} onClick={() => setDetalle((v) => !v)}>
-              {detalle ? "Ocultar distribución" : `Ver distribución (${ruta.lotes.length} ${ruta.lotes.length === 1 ? "lote" : "lotes"})`}
+              {detalle ? "Ocultar distribución" : `Ver distribución (${lotes.length} ${lotes.length === 1 ? "lote" : "lotes"})`}
             </button>
           )}
           {accion}
         </div>
       )}
-      {detalle && ruta && (
+      {detalle && lotes.length > 0 && (
         <ul className="tarjeta-pedido__lotes">
-          {ruta.lotes.map((l, i) => (
+          {lotes.map((l, i) => (
             <li key={l.codigo ?? i}>
               <div className="tarjeta-pedido__lote-cab">
                 <span>Lote {i + 1}{l.codigo ? ` · ${l.codigo}` : ""}</span>
                 <strong>{l.tamanio} {l.tamanio === 1 ? "producto" : "productos"}</strong>
               </div>
               <BarraNodos nodos={l.nodos} avance={l.avance} compacta />
-              <span className="tarjeta-pedido__lote-estado">
-                {l.vuelo ? `Volando en ${l.vuelo}` : l.entregadoEn ? `Llegó a ${l.entregadoEn}` : l.esperaEn ? `Esperando en ${l.esperaEn}` : "Planificado"}
-              </span>
+              <dl className="tarjeta-pedido__dos">
+                <div><dt>Última salida</dt><dd>{fecha(l.ultimaSalida)}</dd></div>
+                <div><dt>Próxima llegada</dt><dd>{fecha(l.proximaLlegada)}</dd></div>
+              </dl>
+              <span className="tarjeta-pedido__lote-estado">{estadoLote(l)}</span>
             </li>
           ))}
         </ul>

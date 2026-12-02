@@ -16,6 +16,7 @@ export function AirportTooltipContent({
   vuelosQueLlegan,
   getOrdersForFlight,
   onOpenPanel,
+  lotesEnEspera = [],
 }) {
   const [tab, setTab] = useState("salidas");
 
@@ -70,6 +71,20 @@ export function AirportTooltipContent({
           }}
         />
       </div>
+
+      {lotesEnEspera.length > 0 && (
+        <>
+          <div className="airport-popup__section-title">Pedidos en espera aquí ({lotesEnEspera.length})</div>
+          <ul className="airport-popup__espera" onClick={(e) => e.stopPropagation()}>
+            {lotesEnEspera.slice(0, 3).map((l, i) => (
+              <li key={`${l.pedido}-${i}`}>
+                <strong>{l.pedido}</strong> · {l.cantidad} u.
+                <span>{l.siguiente?.inicio != null ? `Sale ${formatFecha(l.siguiente.inicio)} → ${l.siguiente.destino}` : "Sin vuelo asignado"}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
 
       {/* Tabs Salidas / Llegadas */}
       <div className="airport-popup-tabs">

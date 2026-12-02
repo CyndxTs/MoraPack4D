@@ -71,7 +71,6 @@ export default function Eventos() {
         placeholder="Buscar código de evento o plan"
         abierto={panel} onAlternar={() => { setBorrador(tabla.filtros); setPanel((v) => !v); }}
         activos={activos} onQuitar={() => aplicar(VACIOS)} onLimpiar={() => aplicar(VACIOS)} onAplicar={() => aplicar()}
-        resumen={tabla.total != null && !tabla.cargando ? `${tabla.total.toLocaleString("es-PE")} eventos` : null}
       >
         <Campo label="Escenario">
           <select value={borrador.filtro} onChange={(ev) => setBorrador({ filtro: ev.target.value })}>
@@ -205,10 +204,12 @@ function RegistrarEventosModal({ onCerrar, onListo, onImportar }) {
           {modo === "manual" ? (enviando ? "Registrando..." : "Registrar evento") : "Importar archivo"}
         </button>
       </>}>
-      <ModoRegistro value={modo} onChange={(v) => { setModo(v); setError(null); }} />
+      {/* Igual que pedidos: primero el escenario; operación solo a mano, simulación a mano o por archivo */}
+      <Segmentado completo nombre="Escenario" opciones={ESCENARIOS} value={escenario}
+        onChange={(v) => { setEscenario(v); setError(null); if (v === "OPERACION") setModo("manual"); }} />
+      {escenario === "SIMULACION" && <ModoRegistro value={modo} onChange={(v) => { setModo(v); setError(null); }} />}
       {modo === "manual" ? (
         <div className="campos">
-          <Campo req label="Escenario" ancho="completo"><Segmentado nombre="Escenario" opciones={ESCENARIOS} value={escenario} onChange={setEscenario} /></Campo>
           <Campo req label="Origen"><Selector opciones={opcionesAeropuertos} value={origen} onChange={setOrigen} placeholder="Aeropuerto de salida" /></Campo>
           <Campo req label="Destino"><Selector opciones={opcionesAeropuertos} value={destino} onChange={setDestino} placeholder="Aeropuerto de llegada" /></Campo>
           <Campo req label="Plan de vuelo" ancho="completo" hint={origen && destino && planes.length === 0 ? "No hay planes en esta ruta." : undefined}>
@@ -247,7 +248,7 @@ function RegistrarEventosModal({ onCerrar, onListo, onImportar }) {
             <Campo req label="Mes de los días del archivo"><input type="number" min={1} max={12} value={mes} onChange={(e) => setMes(e.target.value)} /></Campo>
             <Campo req label="Año"><input type="number" min={2000} max={2100} value={anio} onChange={(e) => setAnio(e.target.value)} /></Campo>
           </div>
-          <p className="modal2__nota">Por archivo solo se registran eventos de simulación (los de operación se registran uno a uno). Las horas del archivo son locales de cada aeropuerto; en la tabla se muestran en {zonaLarga()}.</p>
+          <p className="modal2__nota">Las horas del archivo son locales de cada aeropuerto; en la tabla se muestran en {zonaLarga()}.</p>
         </>
       )}
       {error && <p className="modal2__error" role="alert">{error}</p>}

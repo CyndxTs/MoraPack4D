@@ -1214,3 +1214,8 @@ select.filter-select {
   display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px;
   .boton { width: 100%; justify-content: center; height: 34px; font-size: 0.82rem; }
 }
+.airport-popup__espera {
+  list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--tinta);
+  li { display: flex; flex-direction: column; padding: 4px 6px; border-radius: 6px; background: rgba(255, 181, 71, 0.08); }
+  span { color: var(--tinta-3); font-size: 10px; }
+}

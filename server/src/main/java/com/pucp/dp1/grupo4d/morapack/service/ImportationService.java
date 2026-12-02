@@ -102,16 +102,70 @@ public class ImportationService {
         }
     }
 
+    // ---------- Avance general de una importación de archivo ----------
+    // Se estima con las líneas del archivo: cada lote guarda hasta 500 registros, así que el avance general es lo
+    // guardado sobre el total de líneas (2 lotes y el primero al 5% -> 2.5%). Si el archivo se lee entero antes de
+    // guardar (aeropuertos, eventos), la lectura es la mitad del avance y el guardado la otra mitad.
+    // El general viaja en cada mensaje: al volver a iniciar sesión el panel lo retoma tal cual.
+    public static final int TAMANIO_LOTE = 500;
+    private static class Seguimiento {
+        volatile int totalLineas;
+        volatile int leidas;
+        volatile int guardados;
+        volatile int lote;
+        volatile String tipoPrincipal;
+        volatile boolean alFinal;
+    }
+    private final java.util.Map<String, Seguimiento> seguimientos = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public ProgressPayload lectura(String progressDestination, int leidas, int totalLineas) {
+        Seguimiento s = seguimientos.computeIfAbsent(progressDestination, k -> new Seguimiento());
+        s.totalLineas = Math.max(1, totalLineas);
+        s.leidas = leidas;
+        ProgressPayload p = new ProgressPayload("Leyendo archivo", leidas, totalLineas);
+        completar(p, s, 0, 0);
+        return p;
+    }
+
+    public void terminarSeguimiento(String progressDestination) {
+        if (progressDestination != null) seguimientos.remove(progressDestination);
+    }
+
+    private void completar(ProgressPayload p, Seguimiento s, int guardadosLote, int tamanioLote) {
+        double general;
+        if (s.alFinal) {
+            double guardado = (tamanioLote > 0) ? (double) guardadosLote / tamanioLote : 0.0;
+            general = 50.0 * s.leidas / s.totalLineas + 50.0 * guardado;
+        } else {
+            general = 100.0 * (s.guardados + guardadosLote) / s.totalLineas;
+        }
+        p.setGeneral((int) Math.max(0, Math.min(99, Math.floor(general))));
+        p.setLote(Math.max(1, s.lote));
+        p.setLotes(s.alFinal ? 1 : Math.max(Math.max(1, s.lote), (int) Math.ceil((double) s.totalLineas / TAMANIO_LOTE)));
+    }
+
     @Transactional
     public <T> void guardarLote(List<T> entities, String progressDestination, String type) {
+        Seguimiento s = seguimientos.get(progressDestination);
+        // Solo el tipo principal (el primero que se guarda) cuenta para el avance; segmentaciones, lotes y registros
+        // de las entregas directas en sede no
+        boolean principal = s != null && (s.tipoPrincipal == null || s.tipoPrincipal.equals(type));
+        if (principal && s.tipoPrincipal == null) {
+            s.tipoPrincipal = type;
+            s.alFinal = s.leidas >= s.totalLineas && s.totalLineas > TAMANIO_LOTE;
+        }
+        if (principal) s.lote++;
         for (int i = 0; i < entities.size(); i++) {
             // Se avisa cada 25 registros (y el último) para no saturar el WebSocket
             if (i % 25 == 0 || i == entities.size() - 1) {
-                communicationService.enviar(progressDestination, new ProgressPayload(String.format("Guardando %s", type), i + 1, entities.size()));
+                ProgressPayload p = new ProgressPayload(String.format("Guardando %s", type), i + 1, entities.size());
+                if (principal) completar(p, s, i + 1, entities.size());
+                communicationService.enviar(progressDestination, p);
             }
             em.persist(entities.get(i));
         }
         em.flush();
         em.clear();
+        if (principal) s.guardados += entities.size();
     }
 }

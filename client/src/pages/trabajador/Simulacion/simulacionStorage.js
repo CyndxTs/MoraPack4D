@@ -74,6 +74,7 @@ export function metaDesdeServer(tarea, codUsuario) {
     codUsuario,
     ...(terminada ? { terminada } : {}),
     ...(tarea.mensaje && terminada === "COLAPSO" ? { mensajeColapso: tarea.mensaje } : {}),
+    ...(m.colapso ? { colapso: m.colapso } : terminada === "COLAPSO" ? { colapso: tarea.mensaje || true } : {}),
     ...(tarea.reporte?.nombre ? { reporte: { nombre: tarea.reporte.nombre, ruta: tarea.reporte.ruta } } : {}),
   };
 }
@@ -91,16 +92,18 @@ export function ahoraSimulado(meta, ahora = Date.now()) {
 //  - cierre:    la visualización ya llegó al fin, pero el server sigue cerrando la semana (desaloja la ventana de
 //               plazos, unos días simulados más) y luego genera el reporte. Ya se puede ver o quitar.
 //  - fin:       el server terminó (EXITOSO, COLAPSO, FORZADO o ERRONEO)
+//  - colapso:   (además de la fase) la simulación detectó un colapso y sigue hasta su plazo
 export function estadoDeSimulacion(meta, ahora = Date.now()) {
   const total = Math.max(1, meta.finMs - meta.inicioMs);
   const simulado = Math.min(meta.finMs, ahoraSimulado(meta, ahora));
   const pct = Math.max(0, Math.min(100, ((simulado - meta.inicioMs) / total) * 100));
-  if (["COLAPSO", "FORZADO", "ERRONEO"].includes(meta.terminada)) return { fase: "fin", resultado: meta.terminada, pct };
-  if (!meta.realInicioMs && !meta.terminada) return { fase: "iniciando", pct: 0 };
+  const colapso = !!meta.colapso || meta.terminada === "COLAPSO";
+  if (["FORZADO", "ERRONEO"].includes(meta.terminada)) return { fase: "fin", resultado: meta.terminada, pct, colapso };
+  if (!meta.realInicioMs && !meta.terminada) return { fase: "iniciando", pct: 0, colapso };
   if (meta.congeladoEn || simulado >= meta.finMs) {
-    return meta.terminada ? { fase: "fin", resultado: "EXITOSO", pct: 100 } : { fase: "cierre", pct: 100 };
+    return meta.terminada ? { fase: "fin", resultado: meta.terminada, pct: 100, colapso } : { fase: "cierre", pct: 100, colapso };
   }
-  return { fase: "curso", pct };
+  return { fase: "curso", pct, colapso };
 }
 
 export function leerSolucion(id) {

@@ -97,7 +97,6 @@ export default function Pedidos() {
         onQuitar={quitar}
         onLimpiar={limpiar}
         onAplicar={() => aplicar()}
-        resumen={tabla.total != null ? `${tabla.total.toLocaleString("es-PE")} pedidos` : null}
       >
         <Campo label="Escenario"><Segmentado nombre="Escenario" opciones={ESCENARIOS} value={filtros.tipoEscenario} onChange={(v) => set("tipoEscenario", v)} /></Campo>
         <Campo label="Cliente"><input placeholder="Código exacto" value={filtros.codCliente} onChange={(e) => set("codCliente", e.target.value)} /></Campo>
@@ -202,7 +201,7 @@ function RegistrarPedidosModal({ onCerrar, onListo, onImportar }) {
   return (
     <Modal
       titulo="Registrar pedidos"
-      descripcion="Uno a uno (operación o simulación) o un archivo de pedidos de simulación."
+      descripcion="Operación: uno a uno. Simulación: uno a uno o por archivo."
       onCerrar={onCerrar}
       bloqueado={enviando}
       ancho="ancho"
@@ -213,14 +212,13 @@ function RegistrarPedidosModal({ onCerrar, onListo, onImportar }) {
         </button>
       </>}
     >
-      <ModoRegistro value={modo} onChange={(v) => { setModo(v); setError(null); }} />
+      {/* Primero el escenario: operación solo se registra a mano; simulación permite Manual o Archivo */}
+      <Segmentado completo nombre="Escenario" opciones={[{ value: "OPERACION", label: "Operación" }, { value: "SIMULACION", label: "Simulación" }]} value={escenario}
+        onChange={(v) => { setEscenario(v); setError(null); if (v === "OPERACION") setModo("manual"); }} />
+      {escenario === "SIMULACION" && <ModoRegistro value={modo} onChange={(v) => { setModo(v); setError(null); }} />}
 
       {modo === "manual" ? (
         <div className="campos">
-          <Campo req label="Escenario" ancho="completo">
-            <Segmentado nombre="Escenario" opciones={[{ value: "OPERACION", label: "Operación" }, { value: "SIMULACION", label: "Simulación" }]} value={escenario}
-              onChange={(v) => { setEscenario(v); setError(null); }} />
-          </Campo>
           {esOperacion ? (
             <Campo req label="Cliente" ancho="completo">
               <Selector opciones={opcionesClientes} value={codCliente} onChange={setCodCliente} placeholder="Busca por código, nombre o correo" />
@@ -257,7 +255,6 @@ function RegistrarPedidosModal({ onCerrar, onListo, onImportar }) {
             ayuda="Pedidos de simulación. Una línea por pedido: NNNNNNNNN-AAAAMMDD-HH-MM-DEST-CANT-CLIENTE (hora local del destino). El cliente es un código de 7 dígitos."
           />
           <OmitirErrores activo={omitirErrores} onChange={setOmitirErrores} />
-          <p className="modal2__nota">Por archivo solo se cargan pedidos de simulación. Los de operación se registran uno a uno.</p>
         </>
       )}
       {error && <p className="modal2__error" role="alert">{error}</p>}

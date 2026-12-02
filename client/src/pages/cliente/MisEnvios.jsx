@@ -119,10 +119,11 @@ export default function MisEnvios() {
               key={p.codigo}
               codigo={p.codigo}
               estado={<Etiqueta tono={p.est.tono}>{p.est.texto}</Etiqueta>}
-              subtitulo={`${p.cantidadSolicitada} ${p.cantidadSolicitada === 1 ? "producto" : "productos"} → ${p.ciudadDestino ?? p.codDestino}`}
+              subtitulo={`${p.cantidadSolicitada} ${p.cantidadSolicitada === 1 ? "producto" : "productos"} · Destino: ${p.ciudadDestino ?? p.codDestino} (${p.codDestino})`}
               generacionMs={parseServerDateTime(p.fechaHoraGeneracion)}
-              procesamientoMs={parseServerDateTime(p.fechaHoraProcesamiento)}
-              ruta={p.ruta ?? (vista === "entregados" || p.est.clave === "entregado" ? { nodos: [p.codDestino], avance: 1, lotes: [], ultimaSalida: p.est.salida, proximaLlegada: null } : null)}
+              vencimientoMs={parseServerDateTime(p.fechaHoraExpiracion)}
+              progreso={p.ruta ? p.ruta.progreso : (vista === "entregados" || ["entregado", "llego"].includes(p.est.clave) ? 1 : 0)}
+              ruta={p.ruta}
               seleccionado={elegido === p.codigo}
               nuevo={nuevo === p.codigo}
               onClick={() => setElegido((c) => (c === p.codigo ? null : p.codigo))}
@@ -140,7 +141,7 @@ export default function MisEnvios() {
           controles={(
             <ControlsDropdown>
               <ControlRow label={`Hora actual (${zonaCorta()}):`} value={formatFecha(nowMs, true)} color="var(--tinta-3)" />
-              <ControlRow label="Última planificación:" value={escenario.recibidoEn ? formatFecha(escenario.recibidoEn, true) : "—"} />
+              <ControlRow label={`Última planificación (${zonaCorta()}):`} value={escenario.recibidoEn ? formatFecha(escenario.recibidoEn, true) : "—"} />
             </ControlsDropdown>
           )}
           overlays={escenario.flights.length === 0 && !recargando ? <div className="scenario-banner mis-envios__aviso">Ningún paquete tuyo vuela en este momento</div> : null} />

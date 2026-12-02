@@ -78,7 +78,6 @@ export default function Aeropuertos() {
         placeholder="Buscar código, ciudad, país o continente"
         abierto={panel} onAlternar={() => { setBorrador(tabla.filtros); setPanel((v) => !v); }}
         activos={activos} onQuitar={() => aplicar(VACIOS)} onLimpiar={() => aplicar(VACIOS)} onAplicar={() => aplicar()}
-        resumen={tabla.total != null && !tabla.cargando ? `${tabla.total} aeropuertos` : null}
       >
         <Campo label="Tipo">
           <select value={borrador.filtro} onChange={(e) => setBorrador({ filtro: e.target.value })}>

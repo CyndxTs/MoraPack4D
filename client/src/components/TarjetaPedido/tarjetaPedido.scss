@@ -55,3 +55,14 @@
   &--compacta { height: 30px; .barra-nodos__nodo em { font-size: 0.62rem; } }
 }
 @media (prefers-reduced-motion: reduce) { .tarjeta-pedido.is-nuevo { animation: none; } }
+
+.tarjeta-pedido__progreso { display: flex; flex-direction: column; gap: 6px; }
+.tarjeta-pedido__progreso-fila {
+  display: flex; justify-content: space-between; align-items: baseline;
+  span { font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--tinta-3, #7E8DB5); }
+  strong { font-size: 0.9rem; font-weight: 750; color: var(--tinta, #EAF0FF); font-variant-numeric: tabular-nums; }
+}
+.tarjeta-pedido__progreso-barra {
+  position: relative; height: 6px; border-radius: 6px; overflow: hidden; background: #22356A;
+  span { position: absolute; inset: 0; background: var(--cielo, #78C6FF); transform-origin: left center; transition: transform 400ms cubic-bezier(0.23, 1, 0.32, 1); }
+}

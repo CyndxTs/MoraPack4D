@@ -6,6 +6,13 @@ import { obtenerParametros } from "../../api/catalogos";
 import { guardarParametros } from "../../api/importacion";
 import { useNotify } from "../../notifications/NotificationContext";
 import { conTarea } from "../../tareas/bus";
+import { escuchar } from "../../auth/eventos";
+
+// Se piden solo al recargar la página o iniciar sesión (primera vez que se abre la pantalla), al guardar y al
+// descartar. Cambiar de pantalla y volver reutiliza lo cargado (y lo que se estaba editando).
+let cache = null; // { original, p }
+escuchar("logout", () => { cache = null; });
+escuchar("sesion-expirada", () => { cache = null; });
 
 // Rangos válidos (mismas reglas que el server). 'rango': se elige con el selector de puntos (pocos valores)
 const R = {
@@ -69,15 +76,31 @@ function Seccion({ titulo, descripcion, children }) {
 
 export default function Parametros() {
   const notify = useNotify();
-  const [original, setOriginal] = useState(null);
-  const [p, setP] = useState(null);
+  const [original, setOriginal] = useState(() => cache?.original ?? null);
+  const [p, setP] = useState(() => cache?.p ?? null);
   const [guardando, setGuardando] = useState(false);
   const [intento, setIntento] = useState(false);
 
-  // Se piden una sola vez al entrar (o al recargar la página): lo no guardado no se pisa
   useEffect(() => {
-    obtenerParametros().then((r) => { setOriginal(r); setP(r); }).catch((e) => notify("danger", e.message));
+    if (cache) return;
+    obtenerParametros().then((r) => { cache = { original: r, p: r }; setOriginal(r); setP(r); }).catch((e) => notify("danger", e.message));
   }, [notify]);
+  // Lo que se edita se recuerda al cambiar de pantalla
+  useEffect(() => { if (original && p) cache = { original, p }; }, [original, p]);
+
+  // Descartar: vuelve a pedir los parámetros al server (como tarea del panel)
+  const descartar = async () => {
+    setGuardando(true);
+    setIntento(false);
+    try {
+      const r = await conTarea({ titulo: "Recargando parámetros", tituloOk: "Cambios descartados" }, async () => {
+        const nuevos = await obtenerParametros();
+        return { ...nuevos, mensaje: "Se cargaron los valores guardados." };
+      });
+      const { mensaje, ...nuevos } = r;
+      setOriginal(nuevos); setP(nuevos);
+    } catch { /* el error queda en la tarea del panel */ } finally { setGuardando(false); }
+  };
 
   const errores = useMemo(() => (p ? validar(p) : {}), [p]);
   const hayErrores = Object.keys(errores).length > 0;
@@ -119,11 +142,11 @@ export default function Parametros() {
     ["dMin", "iMax", "kMin", "kMax", "nMax", "tMax"].forEach((k) => { if (k in envio) envio[k.toLowerCase()] = envio[k]; });
     setGuardando(true);
     try {
-      await conTarea({ titulo: "Guardando parámetros", tituloOk: "Parámetros guardados", tituloError: "No se pudieron guardar los parámetros" }, async () => {
+      const r = await conTarea({ titulo: "Guardando parámetros", tituloOk: "Parámetros guardados", tituloError: "No se pudieron guardar los parámetros" }, async () => {
         await guardarParametros(envio);
-        return { mensaje: `${Object.keys(diff).length} ${Object.keys(diff).length === 1 ? "valor actualizado" : "valores actualizados"}.` };
-      });
-      const r = await obtenerParametros();
+        const nuevos = await obtenerParametros();
+        return { ...nuevos, mensaje: `${Object.keys(diff).length} ${Object.keys(diff).length === 1 ? "valor actualizado" : "valores actualizados"}.` };
+      }).then(({ mensaje, ...nuevos }) => nuevos);
       setOriginal(r); setP(r); setIntento(false);
       // El panel de salud lee esta preferencia antes de poder consultar la BD
       try { localStorage.setItem("morapack.verificarSalud", r?.verificarSalud === false ? "0" : "1"); } catch { /* nada */ }
@@ -137,7 +160,7 @@ export default function Parametros() {
 
   return (
     <PaginaGestion titulo="Parámetros" descripcion="Valores con los que el server planifica la operación. Cada simulación parte de estos valores y puede ajustarlos.">
-      {!p ? <p className="tenue">Cargando parámetros...</p> : (
+      {!p ? <EsqueletoParametros /> : (
         <>
           <Seccion titulo="Automatización y Sistema" descripcion="Lo que el server hace solo y los límites por usuario.">
             <Interruptor etiqueta="Replanificación automática" descripcion="El server replanifica la operación sin que un trabajador lo lance." activo={autoReplan} onChange={set("replanificacionAutomatica")} />
@@ -199,11 +222,26 @@ export default function Parametros() {
 
           <div className="barra-guardar">
             {intento && hayErrores && <span className="barra-guardar__error">Hay campos por corregir.</span>}
-            <button type="button" className="boton boton--fantasma" disabled={!cambios || guardando} onClick={() => { setP(original); setIntento(false); }}>Descartar</button>
+            <button type="button" className="boton boton--fantasma" disabled={!cambios || guardando} onClick={descartar}>Descartar</button>
             <button type="button" className="boton boton--primario" disabled={!cambios || guardando} onClick={guardar}>{guardando ? "Guardando..." : "Guardar cambios"}</button>
           </div>
         </>
       )}
     </PaginaGestion>
+  );
+}
+
+// Vista de carga: las mismas secciones con bloques grises, sin interacción
+function EsqueletoParametros() {
+  const bloque = (k) => <div key={k} className="esq-campo"><span className="esq esq--etiqueta" /><span className="esq esq--control" /></div>;
+  return (
+    <div className="esq-parametros" aria-busy="true" aria-label="Cargando parámetros">
+      {["Automatización y Sistema", "Reglas del Servicio", "Algoritmo de Planificación (GVNS)"].map((t, i) => (
+        <section key={t} className="tarjeta seccion-param is-abierta">
+          <div className="seccion-param__cabecera"><span><h2>{t}</h2><p><span className="esq esq--texto" /></p></span></div>
+          <div className="campos campos--param">{Array.from({ length: i === 2 ? 8 : 6 }, (_, k) => bloque(k))}</div>
+        </section>
+      ))}
+    </div>
   );
 }

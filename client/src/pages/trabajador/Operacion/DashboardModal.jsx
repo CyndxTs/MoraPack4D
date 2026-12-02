@@ -23,9 +23,10 @@ function Kpi({ label, value, hint, tono }) {
  * la alerta de colapso (si la hay) y las acciones del reporte.
  *  - subtitulo: texto bajo el título · alerta: { titulo, mensaje } del colapso · acciones: botones del pie
  */
-export default function DashboardModal({ escenario, nowMs, onClose, subtitulo, alerta, acciones }) {
+export default function DashboardModal({ escenario, nowMs, onClose, subtitulo, alerta, acciones, textoCerrar = "Cerrar" }) {
   useEffect(() => {
-    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    // Con un modal encima (reporte, confirmación) Escape es de ese modal
+    const onKey = (e) => { if (e.key === "Escape" && !document.querySelector(".modal2")) onClose(); };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
@@ -149,7 +150,7 @@ export default function DashboardModal({ escenario, nowMs, onClose, subtitulo, a
 
         <footer className="dash-footer">
           <div className="dash-acciones">{acciones}</div>
-          <button type="button" className="boton boton--fantasma" onClick={onClose}>Cerrar</button>
+          {textoCerrar && <button type="button" className="boton boton--fantasma" onClick={onClose}>{textoCerrar}</button>}
         </footer>
       </div>
     </div>

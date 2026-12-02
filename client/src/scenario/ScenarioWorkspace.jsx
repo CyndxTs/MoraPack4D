@@ -4,7 +4,7 @@ import ScenarioMap from "./ScenarioMap";
 import { FleetOverlay, LegendOverlay } from "./MapOverlays";
 import { calcularVista, vuelosDeAeropuerto } from "./vista";
 import { mapaDeColoresDeSedes } from "./mapIcons";
-import { resaltadoDePedido, rutaDePedido } from "./rutaPedido";
+import { lotesEnAeropuerto, resaltadoDePedido, rutaDePedido } from "./rutaPedido";
 import "./scenario.scss";
 
 const FILTROS_INICIALES = {
@@ -61,13 +61,19 @@ export default function ScenarioWorkspace({ escenario, nowMs, controles, overlay
     setFiltro("vueloCodigo", "");
   };
 
+  // Tocar el mapa (no arrastrar ni hacer zoom) minimiza la barra de herramientas
+  const ultimaSeleccion = useRef(0);
   const onMapClick = () => {
+    // Un clic en un aeropuerto, avión o su recuadro no cuenta como "salir"
+    if (Date.now() - ultimaSeleccion.current < 600) return;
     limpiar();
     setOpenTooltip(null);
+    setCollapsed(true);
   };
 
   // Desde el mapa: siempre abre el detalle
   const seleccionarEnMapa = (type, code) => {
+    ultimaSeleccion.current = Date.now();
     setCollapsed(false);
     setSelected({ type, code });
   };
@@ -178,6 +184,7 @@ export default function ScenarioWorkspace({ escenario, nowMs, controles, overlay
               openTooltip={openTooltip}
               setOpenTooltip={setOpenTooltip}
               vuelosDeAeropuerto={vuelosDe}
+              lotesDeAeropuerto={(code) => lotesEnAeropuerto(escenario, code, nowMs)}
               getOrdersForFlight={getOrdersForFlight}
               onAirportClick={handlers.airportFromMap}
               onFlightClick={handlers.flightFromMap}

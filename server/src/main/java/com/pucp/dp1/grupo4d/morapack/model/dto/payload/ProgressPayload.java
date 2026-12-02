@@ -17,4 +17,14 @@ public class ProgressPayload {
     private String proceso;
     private Integer completado;
     private Integer total;
+    // Importaciones de archivo: avance general (0-100) proporcional al archivo y lote actual / lotes estimados
+    private Integer general;
+    private Integer lote;
+    private Integer lotes;
+
+    public ProgressPayload(String proceso, Integer completado, Integer total) {
+        this.proceso = proceso;
+        this.completado = completado;
+        this.total = total;
+    }
 }
