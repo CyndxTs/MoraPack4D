@@ -26,7 +26,6 @@ CREATE TABLE IF NOT EXISTS `morapack4d`.`continente` (
   PRIMARY KEY (`id`),
   UNIQUE INDEX `UK_CONTINENTE_NOMBRE` (`nombre` ASC) VISIBLE)
 ENGINE = InnoDB
-AUTO_INCREMENT = 4
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -41,14 +40,16 @@ CREATE TABLE IF NOT EXISTS `morapack4d`.`pais` (
   `nombre` VARCHAR(30) NOT NULL,
   `huso_horario` INT NOT NULL,
   `id_continente` INT UNSIGNED NOT NULL,
+  `habilitado` TINYINT(1) NOT NULL DEFAULT '1',
+  `nombre_activo` VARCHAR(30) GENERATED ALWAYS AS (IF(`habilitado` = 1, `nombre`, NULL)) STORED,
   PRIMARY KEY (`id`),
-  UNIQUE INDEX `UK_PAIS_NOMBRE` (`nombre` ASC) VISIBLE,
+  UNIQUE INDEX `UK_PAIS_NOMBRE_ACTIVO` (`nombre_activo` ASC) VISIBLE,
+  INDEX `IDX_PAIS_NOMBRE` (`nombre` ASC) VISIBLE,
   INDEX `IDX_PAIS_CONTINENTE` (`id_continente` ASC) VISIBLE,
   CONSTRAINT `FK_PAIS_CONTINENTE`
     FOREIGN KEY (`id_continente`)
     REFERENCES `morapack4d`.`continente` (`id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 46
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -70,15 +71,18 @@ CREATE TABLE IF NOT EXISTS `morapack4d`.`aeropuerto` (
   `longitud_dec` DOUBLE NOT NULL,
   `es_sede` TINYINT(1) NOT NULL DEFAULT '0',
   `id_pais` INT UNSIGNED NOT NULL,
+  `habilitado` TINYINT(1) NOT NULL DEFAULT '1',
+  `codigo_activo` VARCHAR(4) GENERATED ALWAYS AS (IF(`habilitado` = 1, `codigo`, NULL)) STORED,
+  `alias_activo` VARCHAR(4) GENERATED ALWAYS AS (IF(`habilitado` = 1, `alias`, NULL)) STORED,
   PRIMARY KEY (`id`),
-  UNIQUE INDEX `UK_AEROPUERTO_CODIGO` (`codigo` ASC) VISIBLE,
-  UNIQUE INDEX `UK_AEROPUERTO_ALIAS` (`alias` ASC) VISIBLE,
+  UNIQUE INDEX `UK_AEROPUERTO_CODIGO_ACTIVO` (`codigo_activo` ASC) VISIBLE,
+  UNIQUE INDEX `UK_AEROPUERTO_ALIAS_ACTIVO` (`alias_activo` ASC) VISIBLE,
+  INDEX `IDX_AEROPUERTO_CODIGO` (`codigo` ASC) VISIBLE,
   INDEX `IDX_AEROPUERTO_PAIS` (`id_pais` ASC) VISIBLE,
   CONSTRAINT `FK_AEROPUERTO_PAIS`
     FOREIGN KEY (`id_pais`)
     REFERENCES `morapack4d`.`pais` (`id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 31
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -98,8 +102,11 @@ CREATE TABLE IF NOT EXISTS `morapack4d`.`plan` (
   `h_llegada` TIME NOT NULL,
   `id_aeropuerto_origen` INT UNSIGNED NOT NULL,
   `id_aeropuerto_destino` INT UNSIGNED NOT NULL,
+  `habilitado` TINYINT(1) NOT NULL DEFAULT '1',
+  `codigo_activo` VARCHAR(20) GENERATED ALWAYS AS (IF(`habilitado` = 1, `codigo`, NULL)) STORED,
   PRIMARY KEY (`id`),
-  UNIQUE INDEX `UK_PLAN_CODIGO` (`codigo` ASC) VISIBLE,
+  UNIQUE INDEX `UK_PLAN_CODIGO_ACTIVO` (`codigo_activo` ASC) VISIBLE,
+  INDEX `IDX_PLAN_CODIGO` (`codigo` ASC) VISIBLE,
   INDEX `IDX_PLAN_ORIGEN` (`id_aeropuerto_origen` ASC) VISIBLE,
   INDEX `IDX_PLAN_DESTINO` (`id_aeropuerto_destino` ASC) VISIBLE,
   CONSTRAINT `FK_PLAN_AEROPUERTO_DESTINO`
@@ -109,7 +116,6 @@ CREATE TABLE IF NOT EXISTS `morapack4d`.`plan` (
     FOREIGN KEY (`id_aeropuerto_origen`)
     REFERENCES `morapack4d`.`aeropuerto` (`id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 2867
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -130,13 +136,18 @@ CREATE TABLE IF NOT EXISTS `morapack4d`.`evento` (
   `nueva_capacidad` INT NULL DEFAULT NULL,
   `tipo_escenario` ENUM('OPERACION', 'SIMULACION') NOT NULL DEFAULT 'SIMULACION',
   `id_plan` INT UNSIGNED NOT NULL,
+  `habilitado` TINYINT(1) NOT NULL DEFAULT '1',
+  `codigo_activo` VARCHAR(20) GENERATED ALWAYS AS (IF(`habilitado` = 1, `codigo`, NULL)) STORED,
   PRIMARY KEY (`id`),
-  UNIQUE INDEX `UK_EVENTO_CODIGO` (`codigo` ASC) VISIBLE,
+  UNIQUE INDEX `UK_EVENTO_CODIGO_ACTIVO` (`codigo_activo` ASC) VISIBLE,
+  INDEX `IDX_EVENTO_CODIGO` (`codigo` ASC) VISIBLE,
   INDEX `IDX_EVENTO_PLAN` (`id_plan` ASC) VISIBLE,
   INDEX `IDX_EVENTO_ESCENARIO_INICIO` (`tipo_escenario` ASC, `fh_inicio` ASC) VISIBLE,
   CONSTRAINT `FK_EVENTO_PLAN`
     FOREIGN KEY (`id_plan`)
-    REFERENCES `morapack4d`.`plan` (`id`))
+    REFERENCES `morapack4d`.`plan` (`id`),
+  CONSTRAINT `CK_EVENTO_TIPO`
+    CHECK ((`tipo` = 'CANCELACION') OR (`tipo` = 'REPROGRAMACION' AND `fh_nueva_salida` IS NOT NULL AND `fh_nueva_llegada` IS NOT NULL) OR (`tipo` = 'REAJUSTE_CAPACIDAD' AND `nueva_capacidad` IS NOT NULL)))
 ENGINE = InnoDB
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
@@ -169,7 +180,6 @@ CREATE TABLE IF NOT EXISTS `morapack4d`.`ruta` (
     FOREIGN KEY (`id_aeropuerto_origen`)
     REFERENCES `morapack4d`.`aeropuerto` (`id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 4
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -198,7 +208,6 @@ CREATE TABLE IF NOT EXISTS `morapack4d`.`usuario` (
     FOREIGN KEY (`id_pais`)
     REFERENCES `morapack4d`.`pais` (`id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 5
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -231,9 +240,10 @@ CREATE TABLE IF NOT EXISTS `morapack4d`.`pedido` (
     REFERENCES `morapack4d`.`aeropuerto` (`id`),
   CONSTRAINT `FK_PEDIDO_CLIENTE`
     FOREIGN KEY (`id_cliente`)
-    REFERENCES `morapack4d`.`usuario` (`id`))
+    REFERENCES `morapack4d`.`usuario` (`id`),
+  CONSTRAINT `CK_PEDIDO_CLIENTE_ESCENARIO`
+    CHECK ((`tipo_escenario` = 'OPERACION' AND `id_cliente` IS NOT NULL) OR (`tipo_escenario` = 'SIMULACION' AND `cod_cliente_simulado` IS NOT NULL)))
 ENGINE = InnoDB
-AUTO_INCREMENT = 4227723
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -256,7 +266,6 @@ CREATE TABLE IF NOT EXISTS `morapack4d`.`segmentacion` (
     FOREIGN KEY (`id_pedido`)
     REFERENCES `morapack4d`.`pedido` (`id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 5
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -284,7 +293,6 @@ CREATE TABLE IF NOT EXISTS `morapack4d`.`lote` (
     FOREIGN KEY (`id_segmentacion`)
     REFERENCES `morapack4d`.`segmentacion` (`id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 5
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -302,25 +310,43 @@ CREATE TABLE IF NOT EXISTS `morapack4d`.`parametros` (
   `max_horas_estancia` DOUBLE NOT NULL DEFAULT '12',
   `min_horas_estancia` DOUBLE NOT NULL DEFAULT '1',
   `prob_replanificacion` DOUBLE NOT NULL DEFAULT '0.35',
-  `d_min` DOUBLE NOT NULL DEFAULT '0.005',
-  `i_max` INT NOT NULL DEFAULT '3',
+  `d_min` DOUBLE NOT NULL DEFAULT '0.015',
+  `i_max` INT NOT NULL DEFAULT '2',
   `ele_min` INT NOT NULL DEFAULT '1',
-  `ele_max` INT NOT NULL DEFAULT '2',
+  `ele_max` INT NOT NULL DEFAULT '3',
   `k_min` INT NOT NULL DEFAULT '3',
   `k_max` INT NOT NULL DEFAULT '5',
-  `n_max` INT NOT NULL DEFAULT '6',
-  `t_max` INT NOT NULL DEFAULT '7',
+  `n_max` INT NOT NULL DEFAULT '5',
+  `t_max` INT NOT NULL DEFAULT '15',
   `f_ua` DOUBLE NOT NULL DEFAULT '1.015',
   `f_ut` DOUBLE NOT NULL DEFAULT '5000',
   `f_de` DOUBLE NOT NULL DEFAULT '2000',
   `f_do` DOUBLE NOT NULL DEFAULT '3000',
   `f_lj` DOUBLE NOT NULL DEFAULT '0.0085',
-  `replanificacion_automatica` TINYINT(1) NOT NULL DEFAULT '1',
+  `replanificacion_automatica` TINYINT(1) NOT NULL DEFAULT '0',
+  `replanificar_al_registrar_pedido` TINYINT(1) NOT NULL DEFAULT '0',
+  `replanificar_al_registrar_evento` TINYINT(1) NOT NULL DEFAULT '0',
   `minutos_espera_replanificacion` INT NOT NULL DEFAULT '15',
-  `replanificar_al_registrar_evento` TINYINT(1) NOT NULL DEFAULT '1',
-  `segundos_umbral_replanificacion` INT NOT NULL DEFAULT '180',
+  `minutos_umbral_replanificacion` INT NOT NULL DEFAULT '5',
   `purga_automatica` TINYINT(1) NOT NULL DEFAULT '1',
-  PRIMARY KEY (`id`))
+  `minutos_espera_purga` INT NOT NULL DEFAULT '60',
+  `verificar_salud` TINYINT(1) NOT NULL DEFAULT '1',
+  `max_simulaciones_usuario` INT NOT NULL DEFAULT '3',
+  `max_importaciones_usuario` INT NOT NULL DEFAULT '5',
+  `max_exportaciones_usuario` INT NOT NULL DEFAULT '5',
+  `precio_producto` DECIMAL(10,2) NOT NULL DEFAULT '69.67',
+  `max_pedidos_en_curso_cliente` INT NOT NULL DEFAULT '10',
+  PRIMARY KEY (`id`),
+  CONSTRAINT `CK_PARAMETROS_FILA_UNICA`
+    CHECK (`id` = 1),
+  CONSTRAINT `CK_PARAMETROS_ESPERA`
+    CHECK (`minutos_espera_replanificacion` BETWEEN 10 AND 60),
+  CONSTRAINT `CK_PARAMETROS_UMBRAL`
+    CHECK (`minutos_umbral_replanificacion` BETWEEN 5 AND 10),
+  CONSTRAINT `CK_PARAMETROS_PURGA`
+    CHECK (`minutos_espera_purga` BETWEEN 60 AND 180),
+  CONSTRAINT `CK_PARAMETROS_ESTANCIA`
+    CHECK (`min_horas_estancia` < `max_horas_estancia`))
 ENGINE = InnoDB
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
@@ -350,7 +376,6 @@ CREATE TABLE IF NOT EXISTS `morapack4d`.`registro` (
     FOREIGN KEY (`id_lote`)
     REFERENCES `morapack4d`.`lote` (`id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 7
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -375,7 +400,6 @@ CREATE TABLE IF NOT EXISTS `morapack4d`.`vuelo` (
     FOREIGN KEY (`id_plan`)
     REFERENCES `morapack4d`.`plan` (`id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 6
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -423,7 +447,6 @@ CREATE TABLE IF NOT EXISTS `morapack4d`.`sesion` (
     REFERENCES `morapack4d`.`usuario` (`id`)
     ON DELETE CASCADE)
 ENGINE = InnoDB
-AUTO_INCREMENT = 7
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 
@@ -452,7 +475,6 @@ CREATE TABLE IF NOT EXISTS `morapack4d`.`verificacion_correo` (
     FOREIGN KEY (`id_pais`)
     REFERENCES `morapack4d`.`pais` (`id`))
 ENGINE = InnoDB
-AUTO_INCREMENT = 2
 DEFAULT CHARACTER SET = utf8mb4
 COLLATE = utf8mb4_0900_ai_ci;
 

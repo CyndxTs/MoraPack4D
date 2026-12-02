@@ -84,7 +84,7 @@ flowchart LR
 
 ### 🗄️ Modelo de datos
 
-El DDL completo está en [`server/src/main/resources/db/seed/01_ddl.sql`](./server/src/main/resources/db/seed/01_ddl.sql).
+El DDL completo está en [`archive/MoraPack4D - Generador DDL.sql`](./archive/MoraPack4D%20-%20Generador%20DDL.sql).
 
 ```mermaid
 erDiagram
