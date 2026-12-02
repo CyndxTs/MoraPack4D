@@ -1,6 +1,6 @@
 import React, { useEffect } from "react";
 import L from "leaflet";
-import { MapContainer, Marker, Polyline, Tooltip, useMapEvent } from "react-leaflet";
+import { MapContainer, Marker, Polyline, Tooltip, useMap, useMapEvent } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
 import { AirportTooltipContent, PlaneTooltipContent } from "./MapTooltips";
 import { airportIcon, planeIcon } from "./mapIcons";
@@ -17,6 +17,44 @@ function ClickHandler({ onMapClick }) {
   useMapEvent("dblclick", () => clearTimeout(pendiente.current));
   useMapEvent("zoomstart", () => clearTimeout(pendiente.current));
   React.useEffect(() => () => clearTimeout(pendiente.current), []);
+  return null;
+}
+
+// Recuadro de hover: visible solo mientras el mouse esté sobre el marcador o sobre el propio recuadro.
+// Se escucha a nivel del contenedor del mapa porque Leaflet reemplaza el ícono del avión al rotar y en ese
+// caso el marcador nunca emite mouseout. Solo hay un objetivo a la vez: el elemento de más arriba bajo el
+// mouse (recuadros > aviones > aeropuertos) es el que recibe el evento.
+const GRACIA_MS = 180; // tiempo para cruzar el hueco entre marcador y recuadro
+function HoverController({ abierto, setOpenTooltip }) {
+  const map = useMap();
+  const timer = React.useRef(null);
+  const hayAbierto = React.useRef(false);
+  hayAbierto.current = !!abierto;
+
+  useEffect(() => {
+    const el = map.getContainer();
+    const cancelar = () => clearTimeout(timer.current);
+    const programar = () => {
+      if (!hayAbierto.current) return;
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setOpenTooltip(null), GRACIA_MS);
+    };
+    const onOver = (e) => {
+      const t = e.target;
+      if (t.closest?.(".airport-tooltip, .plane-tooltip, .leaflet-marker-icon")) cancelar();
+      else programar();
+    };
+    el.addEventListener("mouseover", onOver);
+    el.addEventListener("mouseleave", programar);
+    return () => {
+      el.removeEventListener("mouseover", onOver);
+      el.removeEventListener("mouseleave", programar);
+      clearTimeout(timer.current);
+    };
+  }, [map, setOpenTooltip]);
+
+  // Cambiar a otro marcador anula un cierre pendiente del anterior
+  useEffect(() => () => clearTimeout(timer.current), [abierto?.type, abierto?.code]);
   return null;
 }
 
@@ -131,6 +169,7 @@ export default function ScenarioMap({
       })}
 
       <ClickHandler onMapClick={onMapClick} />
+      <HoverController abierto={openTooltip} setOpenTooltip={setOpenTooltip} />
     </MapContainer>
   );
 }

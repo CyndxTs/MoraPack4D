@@ -33,10 +33,11 @@ export function planeIcon(capacity, maxCapacity, rotation) {
   const key = `${nivel}|${rot}`;
   if (!cachePlanes.has(key)) {
     cachePlanes.set(key, L.divIcon({
-      html: `<img src="${planeIconImg}" style="width:18px;transform:rotate(${rot}deg);transform-origin:center;filter:${FILTRO[nivel]} drop-shadow(0 0 2px black) drop-shadow(0 0 1px black);">`,
+      // Hitbox ~5% mayor que la textura (19px vs 18px): el área extra queda alrededor, el dibujo no cambia
+      html: `<img src="${planeIconImg}" style="width:18px;margin:0.5px 0 0 0.5px;transform:rotate(${rot}deg);transform-origin:center;filter:${FILTRO[nivel]} drop-shadow(0 0 2px black) drop-shadow(0 0 1px black);">`,
       className: "",
-      iconSize: [18, 18],
-      iconAnchor: [11, 8],
+      iconSize: [19, 19],
+      iconAnchor: [11.5, 8.5],
     }));
   }
   return cachePlanes.get(key);
