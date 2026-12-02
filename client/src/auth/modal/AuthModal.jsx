@@ -119,8 +119,13 @@ function Modal({ modal, cerrar, abrir, login, completarIngreso }) {
   const ingresar = (e) => {
     e.preventDefault();
     ejecutar(async () => {
-      const usuario = await login(correo, contrasenia);
-      alIngresar(usuario, `Hola, ${usuario.nombres}.`);
+      try {
+        const usuario = await login(correo, contrasenia);
+        alIngresar(usuario, `Hola, ${usuario.nombres}.`);
+      } catch (err) {
+        setContrasenia(""); // credenciales incorrectas: se vuelve a escribir la contraseña
+        throw err;
+      }
     });
   };
 

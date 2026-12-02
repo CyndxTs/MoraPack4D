@@ -20,6 +20,10 @@ public class AeropuertoEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Integer id;
 
+    // Borrado lógico: deshabilitado desaparece de las vistas y deja libre su identificador (ver DDL)
+    @Column(name = "habilitado", nullable = false)
+    private Boolean habilitado = true;
+
     @Column(nullable = false, unique = true, length = 4)
     private String codigo;
 
@@ -124,4 +128,6 @@ public class AeropuertoEntity {
     public void setPlanesComoOrigen(List<PlanEntity> planesComoOrigen) { this.planesComoOrigen = planesComoOrigen; }
     public List<PlanEntity> getPlanesComoDestino() { return planesComoDestino; }
     public void setPlanesComoDestino(List<PlanEntity> planesComoDestino) { this.planesComoDestino = planesComoDestino; }
+    public Boolean getHabilitado() { return habilitado; }
+    public void setHabilitado(Boolean habilitado) { this.habilitado = habilitado; }
 }

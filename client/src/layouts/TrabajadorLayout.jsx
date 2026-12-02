@@ -12,8 +12,8 @@ export default function TrabajadorLayout() {
   const { usuario, logout } = useAuth();
   const { pedirSalida } = useTareas();
   const navigate = useNavigate();
-  // Con tareas en curso pregunta antes si dejarlas corriendo en el server
-  const salir = () => pedirSalida(async () => { await logout(); navigate("/"); });
+  // Directo al inicio (sin pasar por la pantalla de bloqueo). Con tareas en curso pregunta antes si dejarlas corriendo
+  const salir = () => pedirSalida(async () => { navigate("/", { replace: true }); await logout(); });
   // La operación se pide una vez al iniciar sesión (o recargar); luego solo cambia por replanificaciones
   useEffect(() => { iniciarDatosOperacion(usuario?.codigo); }, [usuario?.codigo]);
   return (

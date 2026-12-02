@@ -6,8 +6,8 @@ import "./gestion.scss";
  * selector segmentado, modal con pie de acciones, zona para soltar archivos y confirmación.
  */
 
-// 'onRecargar': muestra el botón de recargar la tabla (la tabla no se vuelve a pedir sola al cambiar de pantalla)
-export function PaginaGestion({ titulo, descripcion, acciones, pestanas, onRecargar, recargando = false, children }) {
+// El botón de recargar va en la barra de búsqueda (BarraFiltros), siempre a la izquierda
+export function PaginaGestion({ titulo, descripcion, acciones, pestanas, children }) {
   return (
     <div className="gestion-scroll"><div className="gestion">
       <header className="gestion__cabecera">
@@ -16,12 +16,7 @@ export function PaginaGestion({ titulo, descripcion, acciones, pestanas, onRecar
           <h1>{titulo}</h1>
           {descripcion && <p>{descripcion}</p>}
         </div>
-        {(acciones || onRecargar) && (
-          <div className="gestion__acciones">
-            {onRecargar && <BotonRecargar onClick={onRecargar} cargando={recargando} />}
-            {acciones}
-          </div>
-        )}
+        {acciones && <div className="gestion__acciones">{acciones}</div>}
       </header>
       {children}
     </div></div>
@@ -56,22 +51,30 @@ export const IconoMas = () => (
  * Barra de búsqueda + botón "Filtros" (panel plegado por defecto) + chips de filtros activos.
  * 'activos': [{ clave, texto }] ; onQuitar(clave)
  */
-export function BarraFiltros({ busqueda, onBusqueda, placeholder = "Buscar...", abierto, onAlternar, activos = [], onQuitar, onLimpiar, onAplicar, children, resumen }) {
+// onRecargar/recargando: botón de recargar a la izquierda de la búsqueda (bloqueado mientras recarga).
+// onBuscar: Enter en la búsqueda (si no, aplica los filtros). onLimpiarBusqueda: X dentro de la búsqueda.
+// extra: controles junto a la búsqueda (p. ej. el interruptor "Solo sedes").
+export function BarraFiltros({ busqueda, onBusqueda, onBuscar, onLimpiarBusqueda, placeholder = "Buscar...", abierto, onAlternar, activos = [], onQuitar, onLimpiar, onAplicar, children, resumen, onRecargar, recargando = false, extra }) {
   return (
     <div className="filtros">
       <div className="filtros__fila">
+        {onRecargar && <BotonRecargar onClick={onRecargar} cargando={recargando} />}
         {onBusqueda && (
           <label className="filtros__busqueda">
             <IconoBuscar />
             <input
-              type="search"
+              type="text"
               value={busqueda}
               placeholder={placeholder}
               onChange={(e) => onBusqueda(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") onAplicar?.(); }}
+              onKeyDown={(e) => { if (e.key === "Enter") (onBuscar ?? onAplicar)?.(); if (e.key === "Escape" && busqueda) { e.stopPropagation(); (onLimpiarBusqueda ?? (() => onBusqueda("")))(); } }}
             />
+            {busqueda && (
+              <button type="button" className="filtros__x" aria-label="Limpiar búsqueda" onClick={() => (onLimpiarBusqueda ?? (() => onBusqueda("")))()}>×</button>
+            )}
           </label>
         )}
+        {extra}
         {children && (
           <button type="button" className={`filtros__boton${abierto ? " is-abierto" : ""}`} aria-expanded={abierto} onClick={onAlternar}>
             <IconoFiltro /> Filtros{activos.length > 0 && <span className="filtros__cuenta">{activos.length}</span>}
@@ -115,11 +118,11 @@ export function Campo({ label, hint, children, ancho, req, opc }) {
   );
 }
 
-export function Segmentado({ opciones, value, onChange, nombre }) {
+export function Segmentado({ opciones, value, onChange, nombre, completo = false, disabled = false }) {
   return (
-    <div className="segmentado" role="radiogroup" aria-label={nombre}>
+    <div className={`segmentado${completo ? " segmentado--completo" : ""}`} role="radiogroup" aria-label={nombre} aria-disabled={disabled || undefined}>
       {opciones.map((o) => (
-        <button key={o.value} type="button" role="radio" aria-checked={value === o.value} className={value === o.value ? "is-activo" : ""} onClick={() => onChange(o.value)}>
+        <button key={o.value} type="button" role="radio" aria-checked={value === o.value} disabled={disabled || o.disabled} title={o.title} className={value === o.value ? "is-activo" : ""} onClick={() => onChange(o.value)}>
           {o.label}
         </button>
       ))}
@@ -129,12 +132,20 @@ export function Segmentado({ opciones, value, onChange, nombre }) {
 
 export function Modal({ titulo, descripcion, onCerrar, children, pie, ancho = "normal", bloqueado = false }) {
   const panel = useRef(null);
+  const cerrarRef = useRef(onCerrar);
+  cerrarRef.current = onCerrar;
+  const bloqueadoRef = useRef(bloqueado);
+  bloqueadoRef.current = bloqueado;
+  // El foco inicial se pone una sola vez al abrir (antes se repetía en cada render y le quitaba el foco
+  // a lo que se estaba escribiendo, p. ej. el correo del reporte)
   useEffect(() => {
-    const onKey = (e) => { if (e.key === "Escape" && !bloqueado) onCerrar(); };
-    document.addEventListener("keydown", onKey);
     panel.current?.querySelector("input, select, textarea, button:not(.modal2__cerrar)")?.focus();
+  }, []);
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape" && !bloqueadoRef.current) cerrarRef.current(); };
+    document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [onCerrar, bloqueado]);
+  }, []);
   return (
     <div className="modal2" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && !bloqueado) onCerrar(); }}>
       <div className={`modal2__panel modal2__panel--${ancho}`} role="dialog" aria-modal="true" aria-label={titulo} ref={panel}>
@@ -149,6 +160,47 @@ export function Modal({ titulo, descripcion, onCerrar, children, pie, ancho = "n
         {pie && <footer className="modal2__pie">{pie}</footer>}
       </div>
     </div>
+  );
+}
+
+// Selector de modo de todos los modales de registro: [ Manual | Archivo ] a todo el ancho
+export const MODOS_REGISTRO = [{ value: "manual", label: "Manual" }, { value: "archivo", label: "Archivo" }];
+export function ModoRegistro({ value, onChange, soloManual = false, motivoSoloManual }) {
+  const opciones = soloManual ? MODOS_REGISTRO.map((o) => (o.value === "archivo" ? { ...o, disabled: true, title: motivoSoloManual } : o)) : MODOS_REGISTRO;
+  return <Segmentado completo nombre="Modo de registro" opciones={opciones} value={value} onChange={onChange} />;
+}
+
+// "Omitir errores" (solo con Archivo; apagado por defecto): salta las líneas con error en vez de cancelar todo
+export function OmitirErrores({ activo, onChange }) {
+  return (
+    <Interruptor etiqueta="Omitir errores" activo={activo} onChange={onChange}
+      descripcion="Salta las líneas con errores (repetidas, mal escritas o fuera de rango) y guarda el resto. Si está apagado, una línea con error cancela la importación." />
+  );
+}
+
+/**
+ * Deshabilitar un registro (por fila): muestra lo que cambia y, al confirmar, la acción corre como tarea del panel.
+ * cambios: [{ campo, antes, despues }]
+ */
+export function ConfirmarDeshabilitar({ titulo, descripcion, cambios = [], onConfirmar, onCerrar }) {
+  return (
+    <Modal titulo={titulo} onCerrar={onCerrar} ancho="angosto"
+      pie={<>
+        <button type="button" className="boton boton--fantasma" onClick={onCerrar}>Cancelar</button>
+        <button type="button" className="boton boton--peligro" onClick={onConfirmar}>Deshabilitar</button>
+      </>}>
+      {descripcion && <p className="modal2__texto">{descripcion}</p>}
+      {cambios.length > 0 && (
+        <dl className="diff">
+          {cambios.map((c) => (
+            <div key={c.campo} className="diff__fila">
+              <dt>{c.campo}</dt>
+              <dd><span className="diff__antes">{c.antes}</span><span aria-hidden="true">→</span><span className="diff__despues">{c.despues}</span></dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </Modal>
   );
 }
 

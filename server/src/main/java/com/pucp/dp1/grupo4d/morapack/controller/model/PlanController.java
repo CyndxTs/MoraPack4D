@@ -43,4 +43,9 @@ public class PlanController {
         ListResponse response = planService.listar(request);
         return ResponseEntity.ok(response);
     }
+
+    @PostMapping("/deshabilitar")
+    public ResponseEntity<com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse> deshabilitar(@RequestBody com.pucp.dp1.grupo4d.morapack.model.dto.request.UserCodeRequest request) {
+        return ResponseEntity.ok(planService.deshabilitar(request.getCodigo()));
+    }
 }

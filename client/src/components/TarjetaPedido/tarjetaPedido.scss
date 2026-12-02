@@ -1,0 +1,57 @@
+.tarjeta-pedido {
+  list-style: none;
+  border: 1px solid var(--trazo-suave, rgba(120, 150, 220, 0.16)); border-radius: 12px;
+  background: var(--marino, #0C1631);
+  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+  &:hover { border-color: var(--trazo, #22356A); }
+  &.is-seleccionado { border-color: var(--cielo, #78C6FF); box-shadow: 0 0 0 3px rgba(120, 198, 255, 0.14); background: #0F1C3D; }
+  &.is-nuevo { animation: tarjeta-nueva 1.6s ease-out; }
+
+  &__cuerpo {
+    display: flex; flex-direction: column; gap: 10px; width: 100%; padding: 14px 14px 12px;
+    border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+    &:focus-visible { outline: 2px solid var(--cielo, #78C6FF); outline-offset: -2px; border-radius: 12px; }
+  }
+  &__cabecera { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  &__codigo { font-weight: 700; font-size: 0.92rem; letter-spacing: 0.01em; font-variant-numeric: tabular-nums; }
+  &__sub { margin-top: -6px; font-size: 0.8rem; color: var(--tinta-2, #A7B6DA); }
+  &__dos {
+    margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px;
+    div { min-width: 0; }
+    dt { font-size: 0.7rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--tinta-3, #7E8DB5); }
+    dd { margin: 2px 0 0; font-size: 0.8rem; color: var(--tinta, #EAF0FF); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  }
+  &__pie { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 14px 12px; }
+  &__ver {
+    padding: 0; border: 0; background: none; font: inherit; font-size: 0.78rem; font-weight: 600; color: var(--cielo, #78C6FF); cursor: pointer;
+    &:hover { text-decoration: underline; text-underline-offset: 3px; }
+  }
+  &__lotes {
+    margin: 0; padding: 0 14px 14px; list-style: none; display: flex; flex-direction: column; gap: 10px;
+    li { padding: 10px 12px; border-radius: 10px; background: var(--abismo, #060B1A); display: flex; flex-direction: column; gap: 8px; }
+  }
+  &__lote-cab { display: flex; justify-content: space-between; gap: 8px; font-size: 0.78rem; color: var(--tinta-2, #A7B6DA); strong { color: var(--tinta, #EAF0FF); font-weight: 650; } }
+  &__lote-estado { font-size: 0.74rem; color: var(--tinta-3, #7E8DB5); }
+}
+@keyframes tarjeta-nueva { from { box-shadow: 0 0 0 3px rgba(57, 217, 138, 0.5); } to { box-shadow: 0 0 0 3px rgba(57, 217, 138, 0); } }
+
+// Barra con nodos (códigos encima de cada círculo)
+.barra-nodos {
+  position: relative; height: 34px; margin: 0 12px;
+  &__riel {
+    position: absolute; left: 0; right: 0; bottom: 6px; height: 4px; border-radius: 4px; background: #22356A; overflow: hidden;
+    span { position: absolute; inset: 0; background: var(--cielo, #78C6FF); transform-origin: left center; transition: transform 400ms cubic-bezier(0.23, 1, 0.32, 1); }
+  }
+  &__nodo {
+    position: absolute; bottom: 2px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%;
+    background: #0C1631; border: 2px solid #3A4E86; box-sizing: border-box;
+    transition: background-color 200ms ease, border-color 200ms ease;
+    em {
+      position: absolute; bottom: 15px; left: 50%; transform: translateX(-50%);
+      font-style: normal; font-size: 0.66rem; font-weight: 700; letter-spacing: 0.02em; color: var(--tinta-3, #7E8DB5); white-space: nowrap;
+    }
+    &.is-alcanzado { background: var(--cielo, #78C6FF); border-color: var(--cielo, #78C6FF); em { color: var(--tinta, #EAF0FF); } }
+  }
+  &--compacta { height: 30px; .barra-nodos__nodo em { font-size: 0.62rem; } }
+}
+@media (prefers-reduced-motion: reduce) { .tarjeta-pedido.is-nuevo { animation: none; } }

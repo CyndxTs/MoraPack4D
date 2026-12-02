@@ -48,13 +48,20 @@ public class ParametrosDTO implements DTO {
     private Double factorDeDisposicionOperacional;
     private Double factorDeLejania;
 
-    // Operación (solo los usa el server; la simulación los ignora)
+    // Automatización y sistema (solo los usa el server; la simulación los ignora)
     private Boolean replanificacionAutomatica;
-    private Integer minutosEsperaReplanificacion;
+    private Boolean replanificarAlRegistrarPedido;
     private Boolean replanificarAlRegistrarEvento;
-    private Integer segundosUmbralReplanificacion;
+    private Integer minutosEsperaReplanificacion;
+    private Integer minutosUmbralReplanificacion;
     private Boolean purgaAutomatica;
-
-    // Web
+    private Integer minutosEsperaPurga;
     private Boolean verificarSalud;
+    private Integer maxSimulacionesUsuario;
+    private Integer maxImportacionesUsuario;
+    private Integer maxExportacionesUsuario;
+
+    // Reglas del servicio
+    private java.math.BigDecimal precioProducto;
+    private Integer maxPedidosEnCursoCliente;
 }

@@ -17,11 +17,11 @@ public class ImportFileRequest {
     // Solo para EVENTOS: el archivo trae el día; el mes y el año vienen aquí
     private Integer mes;
     private Integer anio;
-    // Repetidos (contra la BD y dentro del archivo): true = se omiten; false = la importación se cancela con error.
-    //  AEROPUERTOS: mismo código | PLANES: mismo origen, destino y hora de salida | PEDIDOS (simulación): mismo código
-    private Boolean omitirRepetidos;
+    // Líneas con error (formato, datos inválidos o repetidos): true = se saltan; false (por defecto) = se cancela con error.
+    // Repetidos: AEROPUERTOS mismo código | PLANES mismo origen, destino y hora de salida | PEDIDOS mismo código
+    private Boolean omitirErrores;
 
-    public boolean debeOmitirRepetidos() {
-        return omitirRepetidos == null || omitirRepetidos;
+    public boolean debeOmitirErrores() {
+        return Boolean.TRUE.equals(omitirErrores);
     }
 }

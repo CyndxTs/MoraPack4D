@@ -21,6 +21,10 @@ public class EventoEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Integer id;
 
+    // Borrado lógico: deshabilitado desaparece de las vistas y deja libre su identificador (ver DDL)
+    @Column(name = "habilitado", nullable = false)
+    private Boolean habilitado = true;
+
     @Column(nullable = false, unique = true, length = 20)
     private String codigo;
 
@@ -89,4 +93,6 @@ public class EventoEntity {
     public void setTipoEscenario(TipoEscenario tipoEscenario) { this.tipoEscenario = tipoEscenario; }
     public PlanEntity getPlan() { return plan; }
     public void setPlan(PlanEntity plan) { this.plan = plan; }
+    public Boolean getHabilitado() { return habilitado; }
+    public void setHabilitado(Boolean habilitado) { this.habilitado = habilitado; }
 }

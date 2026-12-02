@@ -33,9 +33,10 @@ public interface PedidoRepository extends JpaRepository<PedidoEntity, Long> {
         FROM PEDIDO p
         LEFT JOIN USUARIO c ON p.id_cliente = c.id
         INNER JOIN AEROPUERTO a ON p.id_aeropuerto_destino = a.id
-        WHERE (:tipoEscenario IS NULL OR p.tipo_escenario = :tipoEscenario)
+        WHERE p.estado <> 'CANCELADO'
+          AND (:tipoEscenario IS NULL OR p.tipo_escenario = :tipoEscenario)
           AND (:codCliente IS NULL OR COALESCE(c.codigo, p.cod_cliente_simulado) = :codCliente)
-          AND (:codigoPedido IS NULL OR p.codigo = :codigoPedido)
+          AND (:codigoPedido IS NULL OR UPPER(p.codigo) LIKE CONCAT('%', UPPER(:codigoPedido), '%'))
           AND (:fueAtendido IS NULL OR p.fue_atendido = :fueAtendido)
           AND (:fechaHoraGeneracion IS NULL OR p.fh_generacion >= :fechaHoraGeneracion)
           AND (:fechaHoraExpiracion IS NULL OR (p.fh_expiracion IS NOT NULL AND p.fh_expiracion >= :fechaHoraExpiracion))
@@ -46,9 +47,10 @@ public interface PedidoRepository extends JpaRepository<PedidoEntity, Long> {
         FROM PEDIDO p
         LEFT JOIN USUARIO c ON p.id_cliente = c.id
         INNER JOIN AEROPUERTO a ON p.id_aeropuerto_destino = a.id
-        WHERE (:tipoEscenario IS NULL OR p.tipo_escenario = :tipoEscenario)
+        WHERE p.estado <> 'CANCELADO'
+          AND (:tipoEscenario IS NULL OR p.tipo_escenario = :tipoEscenario)
           AND (:codCliente IS NULL OR COALESCE(c.codigo, p.cod_cliente_simulado) = :codCliente)
-          AND (:codigoPedido IS NULL OR p.codigo = :codigoPedido)
+          AND (:codigoPedido IS NULL OR UPPER(p.codigo) LIKE CONCAT('%', UPPER(:codigoPedido), '%'))
           AND (:fueAtendido IS NULL OR p.fue_atendido = :fueAtendido)
           AND (:fechaHoraGeneracion IS NULL OR p.fh_generacion >= :fechaHoraGeneracion)
           AND (:fechaHoraExpiracion IS NULL OR (p.fh_expiracion IS NOT NULL AND p.fh_expiracion >= :fechaHoraExpiracion))
@@ -127,4 +129,19 @@ public interface PedidoRepository extends JpaRepository<PedidoEntity, Long> {
         @Param("tipoEscenario") String tipoEscenario,
         @Param("codigos") java.util.Collection<String> codigos
     );
+
+    // Pedidos de operación del cliente que siguen en curso: activos y sin planificar o con algún lote que aún no llega
+    @Query(
+        value = """
+        SELECT COUNT(*) FROM PEDIDO pe
+        WHERE pe.id_cliente = :idCliente AND pe.tipo_escenario = 'OPERACION' AND pe.estado = 'ACTIVO'
+          AND (pe.fue_atendido = 0 OR EXISTS (
+                SELECT 1 FROM SEGMENTACION s
+                  INNER JOIN LOTE l ON l.id_segmentacion = s.id
+                  INNER JOIN RUTA r ON r.id = l.id_ruta
+                WHERE s.id_pedido = pe.id AND s.fh_sustitucion IS NULL AND r.fh_llegada > :ahora))
+        """,
+        nativeQuery = true
+    )
+    long contarEnCursoDeCliente(@Param("idCliente") Integer idCliente, @Param("ahora") LocalDateTime ahora);
 }

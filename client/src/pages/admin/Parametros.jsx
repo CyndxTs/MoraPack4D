@@ -1,35 +1,70 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Campo, Interruptor, PaginaGestion } from "../../components/Gestion/Gestion";
-import { obtenerParametros, probarCorreo } from "../../api/catalogos";
+import { RangeSelector } from "../../components/UI/ui";
+import FactorBar from "../../components/FactorBar/FactorBar";
+import { obtenerParametros } from "../../api/catalogos";
 import { guardarParametros } from "../../api/importacion";
 import { useNotify } from "../../notifications/NotificationContext";
+import { conTarea } from "../../tareas/bus";
 
-// Rangos válidos (mismas reglas que el server)
-const NUMEROS = {
-  maxDiasEntregaIntracontinental: { min: 1, max: 15, paso: 1 },
-  maxDiasEntregaIntercontinental: { min: 1, max: 15, paso: 1 },
-  maxHorasRecojo: { min: 0, max: 48, paso: 0.5 },
-  minHorasEstancia: { min: 0, max: 48, paso: 0.5 },
-  maxHorasEstancia: { min: 0, max: 72, paso: 0.5 },
-  minutosEsperaReplanificacion: { min: 0, max: 1440, paso: 1 },
-  segundosUmbralReplanificacion: { min: 120, max: 240, paso: 10 },
-  probabilidadReplanificacion: { min: 0, max: 1, paso: 0.05 },
-  dMin: { min: 0, max: 1, paso: 0.001 },
-  iMax: { min: 1, max: 50, paso: 1 }, eleMin: { min: 1, max: 20, paso: 1 }, eleMax: { min: 1, max: 20, paso: 1 },
-  kMin: { min: 1, max: 20, paso: 1 }, kMax: { min: 1, max: 20, paso: 1 }, nMax: { min: 1, max: 50, paso: 1 }, tMax: { min: 1, max: 50, paso: 1 },
-  factorDeUmbralDeAberracion: { min: 1, max: 2, paso: 0.001 }, factorDeUtilizacionTemporal: { min: 0, max: 100000, paso: 100 },
-  factorDeDesviacionEspacial: { min: 0, max: 100000, paso: 100 }, factorDeDisposicionOperacional: { min: 0, max: 100000, paso: 100 },
-  factorDeLejania: { min: 0, max: 1, paso: 0.0005 },
+// Rangos válidos (mismas reglas que el server). 'rango': se elige con el selector de puntos (pocos valores)
+const R = {
+  minutosEsperaReplanificacion: { min: 10, max: 60, paso: 5, rango: true },
+  minutosEsperaPurga: { min: 60, max: 180, paso: 15, rango: true },
+  minutosUmbralReplanificacion: { min: 5, max: 10, paso: 1, rango: true },
+  maxSimulacionesUsuario: { min: 1, max: 5, paso: 1, rango: true },
+  maxImportacionesUsuario: { min: 1, max: 5, paso: 1, rango: true },
+  maxExportacionesUsuario: { min: 1, max: 5, paso: 1, rango: true },
+  maxDiasEntregaIntracontinental: { min: 1, max: 7, paso: 1, rango: true },
+  maxDiasEntregaIntercontinental: { min: 1, max: 7, paso: 1, rango: true },
+  minHorasEstancia: { min: 1, max: 24, paso: 1 },
+  maxHorasEstancia: { min: 1, max: 24, paso: 1 },
+  maxHorasRecojo: { min: 1, max: 12, paso: 1 },
+  precioProducto: { min: 0.01, max: 99999999.99, paso: 0.01 },
+  maxPedidosEnCursoCliente: { min: 5, max: 15, paso: 1, rango: true },
+  probabilidadReplanificacion: { min: 0.05, max: 0.5, paso: 0.05, rango: true },
+  dMin: { min: 0.005, max: 0.05, paso: 0.005, rango: true },
+  iMax: { min: 1, max: 5, paso: 1, rango: true },
+  eleMin: { min: 1, max: 3, paso: 1, rango: true },
+  eleMax: { min: 1, max: 3, paso: 1, rango: true },
+  kMin: { min: 3, max: 7, paso: 1, rango: true },
+  kMax: { min: 3, max: 7, paso: 1, rango: true },
+  nMax: { min: 5, max: 10, paso: 1, rango: true },
+  tMax: { min: 5, max: 30, paso: 5, rango: true },
+  factorDeUmbralDeAberracion: { min: 1.005, max: 1.05, paso: 0.005, rango: true },
 };
+const FACTORES = ["factorDeUtilizacionTemporal", "factorDeDesviacionEspacial", "factorDeDisposicionOperacional"];
 
+// Errores por campo (se muestran bajo cada campo); vacío = válido
 function validar(p) {
-  for (const [k, r] of Object.entries(NUMEROS)) {
+  const e = {};
+  Object.entries(R).forEach(([k, r]) => {
     const v = Number(p[k]);
-    if (!Number.isFinite(v) || v < r.min || v > r.max) return `Revisa "${k}": debe estar entre ${r.min} y ${r.max}.`;
+    if (p[k] === "" || p[k] == null || !Number.isFinite(v)) e[k] = "Escribe un valor.";
+    else if (v < r.min - 1e-9 || v > r.max + 1e-9) e[k] = `Debe estar entre ${r.min} y ${r.max}.`;
+    else if (r.paso === 1 && !Number.isInteger(v)) e[k] = "Debe ser un número entero.";
+  });
+  if (!e.minHorasEstancia && !e.maxHorasEstancia && Number(p.minHorasEstancia) >= Number(p.maxHorasEstancia)) {
+    e.minHorasEstancia = "Debe ser menor que la estancia máxima.";
+    e.maxHorasEstancia = "Debe ser mayor que la estancia mínima.";
   }
-  if (Number(p.minHorasEstancia) > Number(p.maxHorasEstancia)) return "La estancia mínima no puede superar a la máxima.";
-  if (Number(p.eleMin) > Number(p.eleMax) || Number(p.kMin) > Number(p.kMax)) return "En el algoritmo, cada mínimo debe ser menor o igual a su máximo.";
-  return null;
+  if (Number(p.eleMin) > Number(p.eleMax)) e.eleMin = "El mínimo no puede superar al máximo.";
+  if (Number(p.kMin) > Number(p.kMax)) e.kMin = "El mínimo no puede superar al máximo.";
+  if (Math.abs(FACTORES.reduce((s, k) => s + Number(p[k] || 0), 0) - 10000) > 0.5) e.factores = "Los tres factores deben sumar 10 000.";
+  return e;
+}
+
+function Seccion({ titulo, descripcion, children }) {
+  const [abierta, setAbierta] = useState(true);
+  return (
+    <section className={`tarjeta seccion-param${abierta ? " is-abierta" : ""}`}>
+      <button type="button" className="seccion-param__cabecera" aria-expanded={abierta} onClick={() => setAbierta((v) => !v)}>
+        <span><h2>{titulo}</h2>{descripcion && <p>{descripcion}</p>}</span>
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </button>
+      <div className="seccion-param__cuerpo"><div>{children}</div></div>
+    </section>
+  );
 }
 
 export default function Parametros() {
@@ -37,131 +72,138 @@ export default function Parametros() {
   const [original, setOriginal] = useState(null);
   const [p, setP] = useState(null);
   const [guardando, setGuardando] = useState(false);
-  const [error, setError] = useState(null);
+  const [intento, setIntento] = useState(false);
 
-  const [cargando, setCargando] = useState(false);
-  // Se pide al entrar y con el botón de recargar (descarta lo no guardado)
-  const cargar = useCallback(() => {
-    setCargando(true);
-    return obtenerParametros()
-      .then((r) => { setOriginal(r); setP(r); setError(null); })
-      .catch((e) => notify("danger", e.message))
-      .finally(() => setCargando(false));
+  // Se piden una sola vez al entrar (o al recargar la página): lo no guardado no se pisa
+  useEffect(() => {
+    obtenerParametros().then((r) => { setOriginal(r); setP(r); }).catch((e) => notify("danger", e.message));
   }, [notify]);
-  useEffect(() => { cargar(); }, [cargar]);
 
-  const cambios = useMemo(() => p && original && JSON.stringify(p) !== JSON.stringify(original), [p, original]);
+  const errores = useMemo(() => (p ? validar(p) : {}), [p]);
+  const hayErrores = Object.keys(errores).length > 0;
+  // Diff contra lo que este administrador cargó: lo demás lo conserva el server aunque otro admin lo cambie
+  const diff = useMemo(() => {
+    if (!p || !original) return {};
+    const d = {};
+    Object.keys(p).forEach((k) => { if (k !== "codOrigenes" && JSON.stringify(p[k]) !== JSON.stringify(original[k])) d[k] = p[k]; });
+    return d;
+  }, [p, original]);
+  const cambios = Object.keys(diff).length > 0;
+
   const set = (k) => (v) => setP((x) => ({ ...x, [k]: v }));
-  const num = (k, label, hint) => (
-    <Campo req label={label} hint={hint}>
-      <input type="number" min={NUMEROS[k].min} max={NUMEROS[k].max} step={NUMEROS[k].paso} value={p[k] ?? ""} onChange={(e) => set(k)(e.target.value === "" ? "" : Number(e.target.value))} />
+  const err = (k) => (intento || (p && original && p[k] !== original[k]) ? errores[k] : null);
+
+  const rango = (k, label, hint) => (
+    <div className="campo">
+      <label>{label}</label>
+      <RangeSelector min={R[k].min} max={R[k].max} step={R[k].paso} value={Number(p[k])} onChange={(v) => set(k)(Number(v))} />
+      {err(k) ? <small className="campo__error">{err(k)}</small> : hint && <small>{hint}</small>}
+    </div>
+  );
+  const numero = (k, label, hint, unidad) => (
+    <Campo req label={label} hint={err(k) ? undefined : hint}>
+      <span className={`entrada-unidad${err(k) ? " is-error" : ""}`}>
+        <input type="number" min={R[k].min} max={R[k].max} step={R[k].paso} value={p[k] ?? ""} aria-invalid={!!err(k)}
+          onChange={(e) => set(k)(e.target.value === "" ? "" : Number(e.target.value))} />
+        {unidad && <em>{unidad}</em>}
+      </span>
+      {err(k) && <small className="campo__error">{err(k)}</small>}
     </Campo>
   );
 
   const guardar = async () => {
-    const err = validar(p);
-    if (err) return setError(err);
-    setError(null);
+    setIntento(true);
+    if (hayErrores || !cambios) return;
+    const envio = { ...diff };
+    // Jackson puede leer dMin/iMax/... como dmin/imax/...: se mandan ambos nombres
+    ["dMin", "iMax", "kMin", "kMax", "nMax", "tMax"].forEach((k) => { if (k in envio) envio[k.toLowerCase()] = envio[k]; });
     setGuardando(true);
     try {
-      // Solo lo que este administrador cambió (diff contra lo que cargó): lo demás lo conserva el server tal como
-      // esté en la BD, aunque otro administrador lo haya cambiado mientras tanto
-      const diff = {};
-      Object.keys(p).forEach((k) => { if (JSON.stringify(p[k]) !== JSON.stringify(original[k])) diff[k] = p[k]; });
-      // Jackson puede leer dMin/iMax/... como dmin/imax/...: se mandan ambos nombres
-      ["dMin", "iMax", "kMin", "kMax", "nMax", "tMax"].forEach((k) => { if (k in diff) diff[k.toLowerCase()] = diff[k]; });
-      delete diff.codOrigenes;
-      await guardarParametros(diff);
+      await conTarea({ titulo: "Guardando parámetros", tituloOk: "Parámetros guardados", tituloError: "No se pudieron guardar los parámetros" }, async () => {
+        await guardarParametros(envio);
+        return { mensaje: `${Object.keys(diff).length} ${Object.keys(diff).length === 1 ? "valor actualizado" : "valores actualizados"}.` };
+      });
       const r = await obtenerParametros();
-      setOriginal(r); setP(r);
+      setOriginal(r); setP(r); setIntento(false);
       // El panel de salud lee esta preferencia antes de poder consultar la BD
       try { localStorage.setItem("morapack.verificarSalud", r?.verificarSalud === false ? "0" : "1"); } catch { /* nada */ }
-      notify("success", "Parámetros guardados.");
-    } catch (e) {
-      setError(e.message);
-    } finally {
+    } catch { /* el error queda en la tarea del panel */ } finally {
       setGuardando(false);
     }
   };
 
+  const autoReplan = !!p?.replanificacionAutomatica;
+  const porRegistro = !!(p?.replanificarAlRegistrarPedido || p?.replanificarAlRegistrarEvento);
+
   return (
-    <PaginaGestion titulo="Parámetros" descripcion="Valores con los que el server planifica la operación. La simulación parte de estos valores, pero cada simulación puede ajustarlos."
-      onRecargar={cargar} recargando={cargando}
-      acciones={<BotonProbarCorreo />}>
+    <PaginaGestion titulo="Parámetros" descripcion="Valores con los que el server planifica la operación. Cada simulación parte de estos valores y puede ajustarlos.">
       {!p ? <p className="tenue">Cargando parámetros...</p> : (
         <>
-          <div className="rejilla-2">
-            <section className="tarjeta">
-              <h2>Operación automática</h2>
-              <p>Lo que el server hace solo, sin que un trabajador lo lance.</p>
-              <Interruptor etiqueta="Replanificar al registrar pedidos" descripcion="Al registrar o importar pedidos de operación se programa una replanificación." activo={p.replanificacionAutomatica} onChange={set("replanificacionAutomatica")} />
-              <Interruptor etiqueta="Replanificar al registrar eventos" descripcion="Un evento de operación (cancelación, reprogramación, reajuste) replanifica de inmediato." activo={p.replanificarAlRegistrarEvento} onChange={set("replanificarAlRegistrarEvento")} />
-              <Interruptor etiqueta="Purga automática" descripcion="Cada hora se borran los datos de operación que ya no se usan." activo={p.purgaAutomatica} onChange={set("purgaAutomatica")} />
-              <Interruptor etiqueta="Mostrar el estado del servidor al entrar" descripcion="Al abrir la web, el panel de tareas avisa mientras el servidor y la base de datos despiertan (útil en planes gratuitos)." activo={p.verificarSalud ?? true} onChange={set("verificarSalud")} />
-              <div className="campos" style={{ marginTop: 12 }}>
-                {num("minutosEsperaReplanificacion", "Espera antes de replanificar (min)", "Desde el primer pedido nuevo. 0 = de inmediato.")}
-                {num("segundosUmbralReplanificacion", "Umbral de replanificación (s)", "Entre 120 y 240. Margen para lo que despega durante el cálculo.")}
+          <Seccion titulo="Automatización y Sistema" descripcion="Lo que el server hace solo y los límites por usuario.">
+            <Interruptor etiqueta="Replanificación automática" descripcion="El server replanifica la operación sin que un trabajador lo lance." activo={autoReplan} onChange={set("replanificacionAutomatica")} />
+            {autoReplan && (
+              <div className="sub-param">
+                <Interruptor etiqueta="Al registrar pedidos" descripcion="El primer pedido de operación registrado programa una replanificación." activo={!!p.replanificarAlRegistrarPedido} onChange={set("replanificarAlRegistrarPedido")} />
+                <Interruptor etiqueta="Al registrar eventos" descripcion="El primer evento de operación registrado programa una replanificación." activo={!!p.replanificarAlRegistrarEvento} onChange={set("replanificarAlRegistrarEvento")} />
+                {rango("minutosEsperaReplanificacion", "Minutos de espera", porRegistro
+                  ? `Se replanifica ${p.minutosEsperaReplanificacion} min después del primer registro.`
+                  : `Sin registros activados: se replanifica cada ${p.minutosEsperaReplanificacion} min.`)}
               </div>
-            </section>
+            )}
+            <Interruptor etiqueta="Purga automática" descripcion="Borra los datos de operación que ya no se usan." activo={!!p.purgaAutomatica} onChange={set("purgaAutomatica")} />
+            {p.purgaAutomatica && (
+              <div className="sub-param">{rango("minutosEsperaPurga", "Minutos de espera entre purgas")}</div>
+            )}
+            <Interruptor etiqueta="Verificar salud del servidor" descripcion="Al abrir la web, el panel de tareas avisa mientras el servidor y la base de datos despiertan." activo={p.verificarSalud ?? true} onChange={set("verificarSalud")} />
+            <div className="campos campos--param">
+              {rango("minutosUmbralReplanificacion", "Umbral de replanificación (min)", "Margen para lo que despega mientras se calcula el plan.")}
+              {rango("maxSimulacionesUsuario", "Máximo de simulaciones por usuario")}
+              {rango("maxImportacionesUsuario", "Máximo de importaciones por usuario", "Archivos subiéndose a la vez.")}
+              {rango("maxExportacionesUsuario", "Máximo de exportaciones por usuario", "Reportes generándose a la vez.")}
+            </div>
+          </Seccion>
 
-            <section className="tarjeta">
-              <h2>Plazos y almacenes</h2>
-              <p>Reglas del negocio para entregar a tiempo.</p>
-              <div className="campos">
-                {num("maxDiasEntregaIntracontinental", "Entrega en el mismo continente (días)")}
-                {num("maxDiasEntregaIntercontinental", "Entrega entre continentes (días)")}
-                {num("maxHorasRecojo", "Tiempo para recoger en destino (h)")}
-                {num("minHorasEstancia", "Estancia mínima en escala (h)")}
-                {num("maxHorasEstancia", "Estancia máxima en escala (h)")}
+          <Seccion titulo="Reglas del Servicio" descripcion="Plazos, almacenes y condiciones para los clientes.">
+            <div className="campos campos--param">
+              {rango("maxDiasEntregaIntracontinental", "Entrega en el mismo continente (días)")}
+              {rango("maxDiasEntregaIntercontinental", "Entrega entre continentes (días)")}
+              {numero("minHorasEstancia", "Estancia mínima en escala", "Entre 1 y 24 h.", "h")}
+              {numero("maxHorasEstancia", "Estancia máxima en escala", "Entre 1 y 24 h.", "h")}
+              {numero("maxHorasRecojo", "Tiempo para recoger en destino", "Entre 1 y 12 h.", "h")}
+              {numero("precioProducto", "Precio por producto", "Lo que paga el cliente por cada producto.", "USD")}
+              {rango("maxPedidosEnCursoCliente", "Máximo de pedidos en curso por cliente")}
+            </div>
+          </Seccion>
+
+          <Seccion titulo="Algoritmo de Planificación (GVNS)" descripcion="Ajustes de la metaheurística. Cambian la calidad y el tiempo de cada plan.">
+            <div className="campos campos--param">
+              {rango("probabilidadReplanificacion", "Probabilidad de replanificación aleatoria")}
+              {rango("dMin", "Diferencia mínima considerable (dMin)")}
+              {rango("iMax", "Intentos máximos de exploración inicial (iMax)")}
+              {rango("nMax", "Intentos por nivel de perturbación (nMax)")}
+              {rango("eleMin", "Nivel mínimo de búsqueda local (ℓ mín.)")}
+              {rango("eleMax", "Nivel máximo de búsqueda local (ℓ máx.)")}
+              {rango("kMin", "Nivel mínimo de perturbación (k mín.)")}
+              {rango("kMax", "Nivel máximo de perturbación (k máx.)")}
+              {rango("tMax", "Tiempo máximo de exploración global (tMax, s)")}
+              {rango("factorDeUmbralDeAberracion", "Factor de umbral de aberración")}
+              <div className="campo campo--completo">
+                <label>Pesos de la función objetivo</label>
+                <FactorBar etiquetas={["Utilización temporal", "Desviación espacial", "Disposición operacional"]}
+                  valores={FACTORES.map((k) => Number(p[k]))}
+                  onChange={([a, b, c]) => setP((x) => ({ ...x, [FACTORES[0]]: a, [FACTORES[1]]: b, [FACTORES[2]]: c }))} />
+                {errores.factores && <small className="campo__error">{errores.factores}</small>}
               </div>
-            </section>
-          </div>
+            </div>
+          </Seccion>
 
-          <section className="tarjeta">
-            <details className="avanzado">
-              <summary>Algoritmo de planificación (GVNS)</summary>
-              <div className="campos">
-                {num("probabilidadReplanificacion", "Probabilidad de replanificación")}
-                {num("dMin", "dMin")}
-                {num("iMax", "iMax")}
-                {num("eleMin", "ℓ mínimo")}
-                {num("eleMax", "ℓ máximo")}
-                {num("kMin", "k mínimo")}
-                {num("kMax", "k máximo")}
-                {num("nMax", "nMax")}
-                {num("tMax", "tMax")}
-                {num("factorDeUmbralDeAberracion", "Factor de umbral de aberración")}
-                {num("factorDeUtilizacionTemporal", "Factor de utilización temporal")}
-                {num("factorDeDesviacionEspacial", "Factor de desviación espacial")}
-                {num("factorDeDisposicionOperacional", "Factor de disposición operacional")}
-                {num("factorDeLejania", "Factor de lejanía")}
-              </div>
-            </details>
-          </section>
-
-          {error && <p className="modal2__error" role="alert" style={{ marginTop: 16 }}>{error}</p>}
           <div className="barra-guardar">
-            <span>Las sedes se configuran en "Aeropuertos y sedes".</span>
-            <button type="button" className="boton boton--fantasma" disabled={!cambios || guardando} onClick={() => { setP(original); setError(null); }}>Descartar</button>
+            {intento && hayErrores && <span className="barra-guardar__error">Hay campos por corregir.</span>}
+            <button type="button" className="boton boton--fantasma" disabled={!cambios || guardando} onClick={() => { setP(original); setIntento(false); }}>Descartar</button>
             <button type="button" className="boton boton--primario" disabled={!cambios || guardando} onClick={guardar}>{guardando ? "Guardando..." : "Guardar cambios"}</button>
           </div>
         </>
       )}
     </PaginaGestion>
-  );
-}
-
-// Envía un correo de prueba al administrador: confirma que Brevo (códigos de verificación y reportes) funciona
-function BotonProbarCorreo() {
-  const notify = useNotify();
-  const [enviando, setEnviando] = useState(false);
-  const probar = async () => {
-    setEnviando(true);
-    try { const r = await probarCorreo(); notify("success", r.mensaje); } catch (e) { notify("danger", e.message); } finally { setEnviando(false); }
-  };
-  return (
-    <button type="button" className="boton boton--fantasma" onClick={probar} disabled={enviando}>
-      {enviando ? "Enviando..." : "Probar envío de correo"}
-    </button>
   );
 }

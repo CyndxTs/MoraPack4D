@@ -1,16 +1,17 @@
 import { useSyncExternalStore } from "react";
 import { listarAeropuertosCliente, listarMisPedidos, obtenerMiOperacion } from "../../api/cliente";
 import { escuchar } from "../../auth/eventos";
+import { ponerTarea } from "../../tareas/bus";
+import { invalidarPaginado } from "../../paginacion/usePaginado";
 
 /**
  * Datos del espacio del cliente, compartidos entre pantallas y fuera de React: aeropuertos, su parte de la operación
  * y sus pedidos. Así ir y volver rápido entre "Mis envíos" y "Nuevo pedido" no repite peticiones.
- *  - La operación y los pedidos se piden una vez al iniciar sesión (o al recargar la página). Después solo cambian
- *    con el botón de recargar (⟳): una sola petición a la vez y una espera mínima entre clics, así 100 clics
- *    seguidos son una sola petición. No se actualizan solos (ni por WebSocket ni cada cierto tiempo).
+ *  - La operación y los pedidos en curso se piden una vez al iniciar sesión (o al recargar la página). Después solo
+ *    cambian con el botón de recargar (⟳), que queda bloqueado hasta que todo vuelve. No se actualizan solos.
+ *  - Solo esas cargas reales levantan la tarea "Cargando tus envíos" en el panel (navegar entre pantallas no).
  *  - Cada petición se comparte (single-flight): si ya hay una en curso, quien llama recibe esa misma.
  */
-const ESPERA_ACTUALIZAR_MS = 5000;     // entre dos "Actualizar operación"
 const REINTENTO_CARGA_MS = 4000;       // mientras el server reconstruye la operación
 const PEDIDOS_FRESCOS_MS = 10000;      // al volver a la pantalla, la lista se reutiliza si es reciente
 
@@ -18,17 +19,19 @@ const inicial = () => ({
   codUsuario: null,
   aeropuertos: null,
   operacion: null,          // { solucion, estado, version, recibidaEn }
-  pedidos: null,
+  pedidos: null,            // pedidos en curso (los entregados se paginan aparte)
   actualizando: false,      // petición de operación en curso
-  esperaHasta: 0,           // hasta cuándo el botón "Actualizar" está en espera
+  recargando: false,        // carga visible (login, F5 o ⟳) en curso: el botón queda bloqueado
 });
+export const RECURSO_ENTREGADOS = "cliente-entregados";
+const TAREA = "envios";
 
 let estado = inicial();
 const oyentes = new Set();
 const enCurso = { aeropuertos: null, operacion: null, pedidos: null };
 let pedidosEn = 0;
 let reintento = null;
-let finEspera = null;
+let cargaVisible = false;
 
 function set(cambios) {
   estado = { ...estado, ...cambios };
@@ -42,7 +45,7 @@ function unaVez(clave, fn) {
 
 function reiniciar() {
   clearTimeout(reintento);
-  clearTimeout(finEspera);
+  cargaVisible = false;
   pedidosEn = 0;
   estado = inicial();
   oyentes.forEach((fn) => fn());
@@ -56,7 +59,34 @@ function aplicar(r) {
   if (r.solucion && actual?.solucion && (r.version ?? 0) < (actual.version ?? 0)) return;
   set({ operacion: { ...r, recibidaEn: Date.now() } });
   clearTimeout(reintento);
-  if (r.estado === "CARGANDO") reintento = setTimeout(() => cargarOperacion({ forzar: true }), REINTENTO_CARGA_MS);
+  if (r.estado === "CARGANDO") reintento = setTimeout(() => cargarOperacion({ forzar: true }).catch(() => {}), REINTENTO_CARGA_MS);
+  terminarCargaVisible();
+}
+
+// La tarea del panel termina cuando la operación ya no está "CARGANDO" y los pedidos llegaron
+const RESULTADO = {
+  LISTA: { titulo: "Cargando tus envíos", detalle: "Tus pedidos ya están en el mapa.", estado: "ok" },
+  SIN_DATOS: { titulo: "Cargando tus envíos", detalle: "Aún no hay vuelos planificados: tus pedidos aparecerán en el mapa cuando se planifiquen.", estado: "ok" },
+  ERROR: { titulo: "No se pudieron cargar tus envíos", detalle: "Intenta de nuevo en unos minutos.", estado: "error" },
+};
+function empezarCargaVisible() {
+  cargaVisible = true;
+  set({ recargando: true });
+  ponerTarea(TAREA, { titulo: "Cargando tus envíos", detalle: "Preparando el mapa y la lista de tus pedidos.", estado: "cargando" });
+}
+function terminarCargaVisible(error = null) {
+  if (!cargaVisible) return;
+  if (error) {
+    cargaVisible = false;
+    set({ recargando: false });
+    ponerTarea(TAREA, { ...RESULTADO.ERROR, detalle: error.message || RESULTADO.ERROR.detalle });
+    return;
+  }
+  const op = estado.operacion;
+  if (!op || op.estado === "CARGANDO" || estado.pedidos === null || enCurso.pedidos) return;
+  cargaVisible = false;
+  set({ recargando: false });
+  ponerTarea(TAREA, RESULTADO[op.estado] ?? RESULTADO.LISTA);
 }
 
 export function cargarAeropuertos() {
@@ -85,20 +115,24 @@ export function cargarOperacion({ forzar = false } = {}) {
   });
 }
 
-// Botón de recargar (⟳): operación + pedidos. Ignora los clics mientras hay una petición o durante la espera (devuelve null)
+// Botón de recargar (⟳): operación + pedidos en curso + entregados. Bloqueado mientras recarga (devuelve null)
 export function recargarTodo() {
-  if (estado.actualizando || Date.now() < estado.esperaHasta) return null;
-  const esperaHasta = Date.now() + ESPERA_ACTUALIZAR_MS;
-  set({ esperaHasta });
-  clearTimeout(finEspera);
-  finEspera = setTimeout(() => set({ esperaHasta: 0 }), ESPERA_ACTUALIZAR_MS);
-  return Promise.all([cargarOperacion({ forzar: true }), cargarPedidos({ forzar: true })]);
+  if (estado.recargando) return null;
+  empezarCargaVisible();
+  invalidarPaginado(RECURSO_ENTREGADOS);
+  return cargarTodo();
+}
+
+function cargarTodo() {
+  return Promise.all([cargarOperacion({ forzar: true }), cargarPedidos({ forzar: true })])
+    .then(() => terminarCargaVisible())
+    .catch((e) => { terminarCargaVisible(e); throw e; });
 }
 
 export function cargarPedidos({ forzar = false } = {}) {
   if (!forzar && estado.pedidos && Date.now() - pedidosEn < PEDIDOS_FRESCOS_MS) return Promise.resolve(estado.pedidos);
   return unaVez("pedidos", async () => {
-    const { pedidos } = await listarMisPedidos();
+    const { pedidos } = await listarMisPedidos(0, 50, "EN_CURSO");
     pedidosEn = Date.now();
     set({ pedidos });
     return pedidos;
@@ -111,8 +145,13 @@ export function iniciarDatosCliente(codUsuario) {
   reiniciar();
   set({ codUsuario });
   cargarAeropuertos().catch(() => {});
-  cargarOperacion({ forzar: true }).catch(() => {});
-  cargarPedidos({ forzar: true }).catch(() => {});
+  empezarCargaVisible();
+  cargarTodo().catch(() => {});
+}
+
+// Tras registrar o cancelar un pedido: solo la lista en curso (sin tarea de carga)
+export function refrescarPedidosEnCurso() {
+  return cargarPedidos({ forzar: true });
 }
 
 const suscribirse = (fn) => { oyentes.add(fn); return () => oyentes.delete(fn); };

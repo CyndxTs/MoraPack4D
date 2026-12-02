@@ -57,7 +57,7 @@ public class PlanService {
     }
 
     public List<PlanEntity> findAll() {
-        return planRepository.findAll();
+        return planRepository.findAllByHabilitadoTrue();
     }
 
     public List<PlanEntity> findAllConEventos() {
@@ -65,7 +65,7 @@ public class PlanService {
     }
 
     public List<PlanEntity> findAll(Pageable pageable) {
-        return planRepository.findAll(pageable).getContent();
+        return planRepository.findAllByHabilitadoTrue(pageable).getContent();
     }
 
     public Optional<PlanEntity> findById(Integer id) {
@@ -81,11 +81,11 @@ public class PlanService {
     }
 
     public Optional<PlanEntity> findByCodigo(String codigo) {
-        return planRepository.findByCodigo(codigo);
+        return planRepository.findByCodigoAndHabilitadoTrue(codigo);
     }
 
     public boolean existsByCodigo(String codigo) {
-        return planRepository.findByCodigo(codigo).isPresent();
+        return planRepository.findByCodigoAndHabilitadoTrue(codigo).isPresent();
     }
 
     public ListResponse listar(ListRequest request) {
@@ -152,7 +152,7 @@ public class PlanService {
     }
 
     public void importar(String idTransaccion, Path archivo) {
-        this.importar(idTransaccion, archivo, true);
+        this.importar(idTransaccion, archivo, false);
     }
 
     // Un plan es repetido si ya hay otro con el mismo origen, destino y hora de salida (la capacidad no cuenta)
@@ -160,7 +160,7 @@ public class PlanService {
         return codOrigen + "|" + codDestino + "|" + horaSalida;
     }
 
-    public void importar(String idTransaccion, Path archivo, boolean omitirRepetidos) {
+    public void importar(String idTransaccion, Path archivo, boolean omitirErrores) {
         String progressDestination = String.format("/topic/importation-%s", idTransaccion), statusDestination = String.format("/topic/importation-status-%s", idTransaccion);
         try {
             System.out.printf(">> Importando planes de vuelo desde '%s'..%n", archivo.getFileName());
@@ -182,38 +182,41 @@ public class PlanService {
             while ((linea = br.readLine()) != null) {
                 linea = linea.trim();
                 if(!linea.isBlank()) {
-                    String[] partes = linea.split("-");
-                    String codOrigen = partes[0];
-                    String codDestino = partes[1];
-                    AeropuertoEntity origen = poolAeropuertos.getOrDefault(codOrigen, null);
-                    if(origen != null) {
-                        AeropuertoEntity destino = poolAeropuertos.getOrDefault(codDestino, null);
-                        if(destino != null) {
-                            LocalTime horaSalidaLocal = G4DUtility.Convertor.toTime(partes[2]);
-                            LocalTime horaLlegadaLocal = G4DUtility.Convertor.toTime(partes[3]);
-                            int capacidad = Integer.parseInt(partes[4]);
-                            PlanEntity plan = new PlanEntity();
-                            plan.setCodigo(G4DUtility.Generator.getUniqueString("PLA"));
-                            plan.setOrigen(origen);
-                            plan.setDestino(destino);
-                            plan.setDistancia(G4DUtility.Calculator.getGeodesicDistance(origen.getLatitudDEC(), origen.getLongitudDEC(), destino.getLatitudDEC(), destino.getLongitudDEC()));
-                            plan.setHoraSalida(G4DUtility.Convertor.toUTC(horaSalidaLocal, origen.getHusoHorario()));
-                            plan.setHoraLlegada(G4DUtility.Convertor.toUTC(horaLlegadaLocal, destino.getHusoHorario()));
-                            plan.setDuracion(G4DUtility.Calculator.getElapsedHours(plan.getHoraSalida(), plan.getHoraLlegada()));
-                            plan.setCapacidad(capacidad);
-                            // La clave incluye lo ya leído del archivo: así también se detectan repetidos dentro de él
-                            if (!clavesExistentes.add(claveDePlan(codOrigen, codDestino, plan.getHoraSalida()))) {
-                                if (!omitirRepetidos) {
-                                    throw new G4DException(String.format("El plan %s → %s de las %s ya existe (línea #%d). Activa \"Omitir repetidos\" para saltarlo.",
-                                            codOrigen, codDestino, partes[2], lProcesadas + 1));
-                                }
-                                omitidos++;
-                            } else {
-                                planes.add(plan);
-                                importados++;
-                            }
-                        } else throw new G4DException(String.format("Destino '%s' inválido en línea #%d", codDestino, lProcesadas + 1));
-                    } else throw new G4DException(String.format("Origen '%s' inválido en línea #%d", codOrigen, lProcesadas + 1));
+                    final int numLinea = lProcesadas + 1;
+                    try {
+                        String[] partes = linea.split("-");
+                        String codOrigen = partes[0];
+                        String codDestino = partes[1];
+                        AeropuertoEntity origen = poolAeropuertos.get(codOrigen);
+                        if (origen == null) throw new G4DException(String.format("Origen '%s' inválido en la línea #%d.", codOrigen, numLinea));
+                        AeropuertoEntity destino = poolAeropuertos.get(codDestino);
+                        if (destino == null) throw new G4DException(String.format("Destino '%s' inválido en la línea #%d.", codDestino, numLinea));
+                        LocalTime horaSalidaLocal = G4DUtility.Convertor.toTime(partes[2]);
+                        LocalTime horaLlegadaLocal = G4DUtility.Convertor.toTime(partes[3]);
+                        int capacidad = Integer.parseInt(partes[4]);
+                        PlanEntity plan = new PlanEntity();
+                        plan.setCodigo(G4DUtility.Generator.getUniqueString("PLA"));
+                        plan.setOrigen(origen);
+                        plan.setDestino(destino);
+                        plan.setDistancia(G4DUtility.Calculator.getGeodesicDistance(origen.getLatitudDEC(), origen.getLongitudDEC(), destino.getLatitudDEC(), destino.getLongitudDEC()));
+                        plan.setHoraSalida(G4DUtility.Convertor.toUTC(horaSalidaLocal, origen.getHusoHorario()));
+                        plan.setHoraLlegada(G4DUtility.Convertor.toUTC(horaLlegadaLocal, destino.getHusoHorario()));
+                        plan.setDuracion(G4DUtility.Calculator.getElapsedHours(plan.getHoraSalida(), plan.getHoraLlegada()));
+                        plan.setCapacidad(capacidad);
+                        // La clave incluye lo ya leído del archivo: así también se detectan repetidos dentro de él
+                        if (!clavesExistentes.add(claveDePlan(codOrigen, codDestino, plan.getHoraSalida()))) {
+                            throw new G4DException(String.format("El plan %s → %s de las %s ya existe (línea #%d).", codOrigen, codDestino, partes[2], numLinea));
+                        }
+                        planes.add(plan);
+                        importados++;
+                    } catch (RuntimeException e) {
+                        // "Omitir errores": la línea con error se salta; si no, se cancela la importación
+                        if (!omitirErrores) {
+                            String motivo = (e instanceof G4DException) ? e.getMessage() : String.format("La línea #%d no sigue el formato esperado.", numLinea);
+                            throw new G4DException(motivo + " Activa \"Omitir errores\" para saltar las líneas con error.");
+                        }
+                        omitidos++;
+                    }
                 }
                 lProcesadas++;
                 if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, new ProgressPayload("Leyendo archivo", lProcesadas, lTotales));
@@ -230,13 +233,24 @@ public class PlanService {
             }
             poolAeropuertos.clear();
             br.close();
-            if (omitidos > 0) System.out.printf("[*] PLANES OMITIDOS POR REPETIDOS: '%d'%n", omitidos);
-            String detalle = (omitidos > 0) ? String.format("Se importaron %d planes. Se omitieron %d repetidos.", importados, omitidos) : String.format("Se importaron %d planes.", importados);
+            if (omitidos > 0) System.out.printf("[*] LÍNEAS DE PLANES OMITIDAS POR ERROR: '%d'%n", omitidos);
+            String detalle = (omitidos > 0) ? String.format("Se importaron %d planes. Se omitieron %d líneas con error.", importados, omitidos) : String.format("Se importaron %d planes.", importados);
             communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.DETENIDO, EstadoFinalizacion.EXITOSO, detalle));
         } catch (ArrayIndexOutOfBoundsException | NoSuchElementException e) {
             throw new G4DException(String.format("El archivo '%s' no sigue el formato esperado.", archivo.getFileName()));
         } catch (IOException e) {
             throw new G4DException(String.format("No se pudo cargar el archivo '%s'.", archivo.getFileName()));
         }
+    }
+
+    // Deshabilitar: no si la operación lo usa (vuelos suyos de ahora en adelante con carga vigente)
+    @Transactional
+    public com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse deshabilitar(String codigo) {
+        PlanEntity plan = this.findByCodigo(codigo == null ? "" : codigo.trim()).orElseThrow(() -> new G4DException(String.format("El plan ('%s') no existe.", codigo)));
+        long uso = planRepository.contarUsoEnOperacion(plan.getId(), java.time.LocalDateTime.now());
+        if (uso > 0) throw new G4DException(String.format("El plan %s lleva carga de la operación en sus próximos vuelos: no se puede deshabilitar.", plan.getCodigo()));
+        plan.setHabilitado(false);
+        this.save(plan);
+        return new com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse(true, String.format("Plan %s deshabilitado.", plan.getCodigo()));
     }
 }

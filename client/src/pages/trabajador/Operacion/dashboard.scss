@@ -144,3 +144,14 @@
 }
 
 @keyframes dashIn { from { opacity: 0; } to { opacity: 1; } }
+
+.dash-acciones { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.dash-acciones small { color: var(--tinta-3); font-size: 0.8rem; }
+// Alerta de colapso dentro del Dashboard de Estado
+.dash-alerta {
+  margin: 0 24px 16px; padding: 12px 14px; border-radius: 12px;
+  display: flex; flex-direction: column; gap: 4px;
+  background: rgba(255, 107, 122, 0.1); border: 1px solid rgba(255, 107, 122, 0.35);
+  strong { color: #FF8A95; font-size: 0.95rem; }
+  span { color: var(--tinta-2); font-size: 0.86rem; line-height: 1.45; }
+}

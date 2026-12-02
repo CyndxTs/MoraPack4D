@@ -11,8 +11,8 @@ export default function AdminLayout() {
   const { usuario, logout } = useAuth();
   const { pedirSalida } = useTareas();
   const navigate = useNavigate();
-  // Con tareas en curso pregunta antes si dejarlas corriendo en el server
-  const salir = () => pedirSalida(async () => { await logout(); navigate("/"); });
+  // Directo al inicio (sin pasar por la pantalla de bloqueo). Con tareas en curso pregunta antes si dejarlas corriendo
+  const salir = () => pedirSalida(async () => { navigate("/", { replace: true }); await logout(); });
   return (
     <div className="layout layout--app">
       <Navbar items={navDe(usuario)} usuario={usuario} onLogout={salir} cuenta="/admin/cuenta" />

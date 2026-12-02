@@ -135,11 +135,16 @@ public class G4DService {
     // Simulaciones que el usuario quitó de su panel (aunque terminen después, ya no se le devuelven en task-list)
     private final Map<String, LocalDateTime> simulacionesOlvidadas = new ConcurrentHashMap<>();
 
-    // Límites por usuario (el límite global son los hilos de AsyncConfig)
-    @Value("${morapack.tareas.max-importaciones-por-usuario:5}")
-    private int maxImportacionesPorUsuario = 5;
-    @Value("${morapack.tareas.max-simulaciones-por-usuario:3}")
-    private int maxSimulacionesPorUsuario = 3;
+    // Límites por usuario: vienen de PARAMETROS (el límite global son los hilos de AsyncConfig)
+    private int limite(java.util.function.Function<ParametrosEntity, Integer> campo, int porDefecto) {
+        try {
+            ParametrosEntity p = parametrosService.findById(1);
+            Integer v = (p != null) ? campo.apply(p) : null;
+            return (v != null) ? v : porDefecto;
+        } catch (RuntimeException e) {
+            return porDefecto;
+        }
+    }
     @Value("${morapack.seed.enabled:false}")
     private boolean modoSeed = false;
 
@@ -235,6 +240,14 @@ public class G4DService {
         }
     }
 
+    // ¿El usuario tiene importaciones, simulaciones o reportes en proceso? (no se le puede deshabilitar ni cambiar el rol)
+    public boolean tieneTareasEnCurso(String codUsuario) {
+        if (codUsuario == null) return false;
+        return importationContexts.values().stream().anyMatch(c -> codUsuario.equals(c.codUsuario))
+            || simulationContexts.values().stream().anyMatch(c -> c.running && codUsuario.equals(c.codUsuario))
+            || exportationContexts.values().stream().anyMatch(c -> codUsuario.equals(c.codUsuario));
+    }
+
     private long contarImportacionesDe(String codUsuario) {
         if (codUsuario == null) return 0;
         return importationContexts.values().stream().filter(c -> c.esArchivo && codUsuario.equals(c.codUsuario)).count();
@@ -286,8 +299,9 @@ public class G4DService {
         }
         Map<String, Object> respuesta = new LinkedHashMap<>();
         respuesta.put("tareas", tareas);
-        respuesta.put("maxImportaciones", maxImportacionesPorUsuario);
-        respuesta.put("maxSimulaciones", maxSimulacionesPorUsuario);
+        respuesta.put("maxImportaciones", limite(ParametrosEntity::getMaxImportacionesUsuario, 5));
+        respuesta.put("maxSimulaciones", limite(ParametrosEntity::getMaxSimulacionesUsuario, 3));
+        respuesta.put("maxExportaciones", limite(ParametrosEntity::getMaxExportacionesUsuario, 5));
         return respuesta;
     }
 
@@ -389,8 +403,9 @@ public class G4DService {
     public GenericResponse iniciarImportacion(MultipartFile file, ImportFileRequest request) throws IOException {
         validarPermisoDeImportacion(request.getTipoArchivo());
         String codUsuario = codigoDeSesion();
-        if (contarImportacionesDe(codUsuario) >= maxImportacionesPorUsuario) {
-            throw new G4DException(String.format("Ya tienes %d importaciones en curso. Espera a que termine una para subir otro archivo.", maxImportacionesPorUsuario));
+        int maxImportaciones = limite(ParametrosEntity::getMaxImportacionesUsuario, 5);
+        if (contarImportacionesDe(codUsuario) >= maxImportaciones) {
+            throw new G4DException(String.format("Ya tienes %d importaciones en curso. Espera a que termine una para subir otro archivo.", maxImportaciones));
         }
         GenericResponse response = new GenericResponse(true, "Importación iniciada!");
         String idTransaccion = response.getToken().substring(4);
@@ -422,8 +437,8 @@ public class G4DService {
             // Los usuarios ya no se importan por archivo: se crean uno a uno (registro o administrador)
             boolean esOperacion = G4DUtility.Convertor.toAdmissible(request.getTipoEscenario(), TipoEscenario.class) == TipoEscenario.OPERACION;
             switch (request.getTipoArchivo().toUpperCase()) {
-                case "AEROPUERTOS" -> aeropuertoService.importar(idTransaccion, archivo, request.debeOmitirRepetidos());
-                case "PLANES" -> planService.importar(idTransaccion, archivo, request.debeOmitirRepetidos());
+                case "AEROPUERTOS" -> aeropuertoService.importar(idTransaccion, archivo, request.debeOmitirErrores());
+                case "PLANES" -> planService.importar(idTransaccion, archivo, request.debeOmitirErrores());
                 case "PEDIDOS" -> {
                     int importados = pedidoService.importar(idTransaccion, archivo, request);
                     if (esOperacion && importados > 0) this.programarReplanificacion(false);
@@ -451,8 +466,9 @@ public class G4DService {
 
     public GenericResponse iniciarSimulacion(SimulationRequest request) {
         String codUsuario = codigoDeSesion();
-        if (contarSimulacionesDe(codUsuario) >= maxSimulacionesPorUsuario) {
-            throw new G4DException(String.format("Ya tienes %d simulaciones en curso. Cierra una para iniciar otra.", maxSimulacionesPorUsuario));
+        int maxSimulaciones = limite(ParametrosEntity::getMaxSimulacionesUsuario, 3);
+        if (contarSimulacionesDe(codUsuario) >= maxSimulaciones) {
+            throw new G4DException(String.format("Ya tienes %d simulaciones en curso. Cierra una para iniciar otra.", maxSimulaciones));
         }
         GenericResponse response  = new GenericResponse(true, "Simulacion iniciada!");
         String idTransaccion = response.getToken().substring(4);
@@ -821,12 +837,18 @@ public class G4DService {
         return new GenericResponse(true, "Replanificación Iniciada!");
     }
 
-    // Purga periódica de datos de operación que ya no se usan (cada hora por defecto). Se activa/desactiva en PARAMETROS.
-    @Scheduled(cron = "${morapack.purga.cron:0 17 * * * *}", zone = "UTC")
+    // Purga periódica de datos de operación que ya no se usan: cada 'minutos_espera_purga' (60 a 180) si
+    // 'purga_automatica' está activa. Se revisa cada minuto; la primera, N minutos después de arrancar el server.
+    private volatile LocalDateTime ultimaPurga = LocalDateTime.now();
+
+    @Scheduled(fixedDelay = 60000, initialDelay = 60000)
     public void purgarOperacionProgramada() {
         try {
             ParametrosEntity parametros = parametrosService.findById(1);
             if (parametros == null || !Boolean.TRUE.equals(parametros.getPurgaAutomatica())) return;
+            int espera = (parametros.getMinutosEsperaPurga() != null) ? parametros.getMinutosEsperaPurga() : 60;
+            if (LocalDateTime.now().isBefore(ultimaPurga.plusMinutes(espera))) return;
+            ultimaPurga = LocalDateTime.now();
             this.purgarOperacion();
         } catch (Exception e) {
             System.out.printf("[*] PURGA OMITIDA: %s%n", e.getMessage());
@@ -856,28 +878,30 @@ public class G4DService {
         }
     }
 
+    // Margen que se reserva la replanificación para terminar: lo que despega dentro de él ya no se toca
     private long segundosDeUmbral() {
         ParametrosEntity parametros = parametrosService.findById(1);
-        int segundos = (parametros != null && parametros.getSegundosUmbralReplanificacion() != null) ? parametros.getSegundosUmbralReplanificacion() : 180;
-        return Math.max(ParametrosService.MIN_SEGUNDOS_UMBRAL, Math.min(ParametrosService.MAX_SEGUNDOS_UMBRAL, segundos));
+        int minutos = (parametros != null && parametros.getMinutosUmbralReplanificacion() != null) ? parametros.getMinutosUmbralReplanificacion() : ParametrosService.MIN_MINUTOS_UMBRAL;
+        return 60L * Math.max(ParametrosService.MIN_MINUTOS_UMBRAL, Math.min(ParametrosService.MAX_MINUTOS_UMBRAL, minutos));
     }
 
     // ---------- Replanificación automática (server) ----------
-    // Pedidos de OPERACION nuevos: se programa para dentro de 'minutos_espera_replanificacion' (se respeta la primera programada).
-    // Eventos de OPERACION: inmediata si 'replanificar_al_registrar_evento' está activo.
+    // Interruptor general 'replanificacion_automatica'. Debajo:
+    //  - "al registrar pedidos" y/o "al registrar eventos": el primer registro programa la replanificación para dentro de
+    //    'minutos_espera_replanificacion'; lo que llegue mientras tanto entra en esa misma.
+    //  - Ambos apagados: se replanifica sola cada 'minutos_espera_replanificacion' (lo programa el vigilante).
+    private static boolean replanificaPorRegistro(ParametrosEntity p) {
+        return Boolean.TRUE.equals(p.getReplanificarAlRegistrarPedido()) || Boolean.TRUE.equals(p.getReplanificarAlRegistrarEvento());
+    }
+
     public void programarReplanificacion(boolean porEvento) {
         ParametrosEntity parametros = parametrosService.findById(1);
-        if (parametros == null) return;
-        LocalDateTime ahora = LocalDateTime.now();
+        if (parametros == null || !Boolean.TRUE.equals(parametros.getReplanificacionAutomatica())) return;
+        boolean activo = porEvento ? Boolean.TRUE.equals(parametros.getReplanificarAlRegistrarEvento()) : Boolean.TRUE.equals(parametros.getReplanificarAlRegistrarPedido());
+        if (!activo) return;
+        LocalDateTime propuesta = LocalDateTime.now().plusMinutes(Math.max(0, parametros.getMinutosEsperaReplanificacion()));
         synchronized (lockProgramacion) {
-            if (porEvento) {
-                if (!Boolean.TRUE.equals(parametros.getReplanificarAlRegistrarEvento())) return;
-                replanificacionProgramadaPara = ahora;
-            } else {
-                if (!Boolean.TRUE.equals(parametros.getReplanificacionAutomatica())) return;
-                LocalDateTime propuesta = ahora.plusMinutes(Math.max(0, parametros.getMinutosEsperaReplanificacion()));
-                if (replanificacionProgramadaPara == null) replanificacionProgramadaPara = propuesta;
-            }
+            if (replanificacionProgramadaPara == null) replanificacionProgramadaPara = propuesta;
         }
         System.out.printf("[*] REPLANIFICACIÓN PROGRAMADA! ('%s')%n", G4DUtility.Convertor.toDisplayString(replanificacionProgramadaPara));
         this.publicarProgramacion();
@@ -908,6 +932,23 @@ public class G4DService {
     // Vigilante: lanza la replanificación programada cuando vence. Si hay una en curso, reintenta en el siguiente ciclo.
     @Scheduled(fixedDelayString = "${morapack.replanificacion.vigilancia-ms:5000}", initialDelay = 15000)
     public void vigilarReplanificacion() {
+        ParametrosEntity parametros;
+        try {
+            parametros = parametrosService.findById(1);
+        } catch (Exception e) {
+            return; // BD aún despertando
+        }
+        boolean automatica = parametros != null && Boolean.TRUE.equals(parametros.getReplanificacionAutomatica());
+        // Se apagó la replanificación automática: lo programado se descarta
+        if (!automatica && replanificacionProgramadaPara != null) { this.cancelarProgramacion(); return; }
+        // Modo periódico (sin "al registrar pedidos/eventos"): siempre hay una programada para dentro de N minutos
+        if (automatica && !replanificaPorRegistro(parametros) && replanificacionProgramadaPara == null && !cargandoOperacion) {
+            synchronized (lockProgramacion) {
+                if (replanificacionProgramadaPara == null) replanificacionProgramadaPara = LocalDateTime.now().plusMinutes(Math.max(1, parametros.getMinutosEsperaReplanificacion()));
+            }
+            this.publicarProgramacion();
+            return;
+        }
         LocalDateTime programada = replanificacionProgramadaPara;
         if (programada == null || LocalDateTime.now().isBefore(programada)) return;
         if ((operationContext.task != null && operationContext.running) || purgando) return;
@@ -963,9 +1004,16 @@ public class G4DService {
     }
 
     public GenericResponse iniciarExportacion(ExportationRequest request) {
+        String codUsuario = codigoDeSesion();
+        int maxExportaciones = limite(ParametrosEntity::getMaxExportacionesUsuario, 5);
+        long enCurso = (codUsuario == null) ? 0 : exportationContexts.values().stream().filter(c -> codUsuario.equals(c.codUsuario)).count();
+        if (enCurso >= maxExportaciones) {
+            throw new G4DException(String.format("Ya tienes %d reportes generándose. Espera a que termine uno.", maxExportaciones));
+        }
         GenericResponse response  = new GenericResponse(true, "Exportación iniciada!");
         String idTransaccion = response.getToken().substring(4);
         G4DContext context = new G4DContext(idTransaccion);
+        context.codUsuario = codUsuario;
         exportationContexts.put(idTransaccion, context);
         context.task = self.getObject().exportar(idTransaccion, request)
                 .whenComplete((r, ex) -> {

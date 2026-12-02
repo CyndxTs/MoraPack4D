@@ -14,6 +14,7 @@ import com.pucp.dp1.grupo4d.morapack.model.dto.payload.StatusPayload;
 import com.pucp.dp1.grupo4d.morapack.model.dto.request.FilterRequest;
 import com.pucp.dp1.grupo4d.morapack.model.dto.request.ListRequest;
 import com.pucp.dp1.grupo4d.morapack.model.dto.response.ListResponse;
+import com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse;
 import com.pucp.dp1.grupo4d.morapack.model.entity.ContinenteEntity;
 import com.pucp.dp1.grupo4d.morapack.model.entity.PaisEntity;
 import com.pucp.dp1.grupo4d.morapack.model.enumeration.EstadoEjecucion;
@@ -26,6 +27,7 @@ import com.pucp.dp1.grupo4d.morapack.util.G4DUtility;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -53,11 +55,11 @@ public class PaisService {
     }
 
     public List<PaisEntity> findAll() {
-        return paisRepository.findAll();
+        return paisRepository.findAllByHabilitadoTrue();
     }
 
     public List<PaisEntity> findAll(Pageable pageable) {
-        return paisRepository.findAll(pageable).getContent();
+        return paisRepository.findAllByHabilitadoTrue(pageable).getContent();
     }
 
     public List<PaisEntity> findAllByAttributes(String nombre, Integer husoHorario, String continente, Pageable pageable) {
@@ -69,11 +71,11 @@ public class PaisService {
     }
 
     public Optional<PaisEntity> findByNombre(String nombre) {
-        return paisRepository.findByNombre(nombre);
+        return paisRepository.findByNombreAndHabilitadoTrue(nombre);
     }
 
     public boolean existsByNombre(String nombre) {
-        return paisRepository.existsByNombre(nombre);
+        return paisRepository.existsByNombreAndHabilitadoTrue(nombre);
     }
 
     public List<ContinenteEntity> findAllContinentes() {
@@ -91,7 +93,7 @@ public class PaisService {
         if (poolPaises != null && poolPaises.containsKey(nombre)) {
             return poolPaises.get(nombre);
         }
-        PaisEntity pais = paisRepository.findByNombre(nombre).orElse(null);
+        PaisEntity pais = paisRepository.findByNombreAndHabilitadoTrue(nombre).orElse(null);
         if (pais == null) {
             if (husoHorario == null) {
                 throw new G4DException(String.format("El país ('%s') no existe y no se indicó su huso horario.", nombre));
@@ -129,7 +131,7 @@ public class PaisService {
         if (poolPaises != null && poolPaises.containsKey(nombreFinal)) {
             return poolPaises.get(nombreFinal);
         }
-        PaisEntity pais = paisRepository.findByNombre(nombreFinal).orElseThrow(() -> new G4DException(String.format("El país ('%s') no está registrado en el sistema.", nombreFinal)));
+        PaisEntity pais = paisRepository.findByNombreAndHabilitadoTrue(nombreFinal).orElseThrow(() -> new G4DException(String.format("El país ('%s') no está registrado en el sistema.", nombreFinal)));
         if (poolPaises != null) poolPaises.put(nombreFinal, pais);
         return pais;
     }
@@ -137,11 +139,49 @@ public class PaisService {
     public PaisEntity obtenerParaUsuario(String nombrePais) {
         String nombre = G4DUtility.Convertor.toAdmissible(nombrePais);
         if (nombre != null) {
-            return paisRepository.findByNombre(nombre.trim()).orElseThrow(() -> new G4DException(String.format("El país ('%s') no está soportado por el sistema.", nombrePais)));
+            return paisRepository.findByNombreAndHabilitadoTrue(nombre.trim()).orElseThrow(() -> new G4DException(String.format("El país ('%s') no está soportado por el sistema.", nombrePais)));
         }
-        return paisRepository.findByNombre(PAIS_POR_DEFECTO)
-                .or(() -> paisRepository.findAll().stream().findFirst())
+        return paisRepository.findByNombreAndHabilitadoTrue(PAIS_POR_DEFECTO)
+                .or(() -> paisRepository.findAllByHabilitadoTrue().stream().findFirst())
                 .orElseThrow(() -> new G4DException("No hay países registrados. Ejecute el seed o importe un país (PAIS)."));
+    }
+
+    // Búsqueda paginada de la pantalla Países (solo habilitados)
+    public ListResponse buscar(com.pucp.dp1.grupo4d.morapack.model.dto.request.BusquedaRequest request, java.util.function.ToLongFunction<Integer> contarAeropuertos) {
+        int pagina = (request.getPagina() != null && request.getPagina() >= 0) ? request.getPagina() : 0;
+        int tamanio = (request.getTamanio() != null && request.getTamanio() > 0) ? Math.min(request.getTamanio(), 200) : 30;
+        String texto = G4DUtility.Convertor.toAdmissible(request.getTexto());
+        String continente = G4DUtility.Convertor.toAdmissible(request.getFiltro());
+        org.springframework.data.domain.Page<PaisEntity> resultado = paisRepository.buscar(texto, continente, org.springframework.data.domain.PageRequest.of(pagina, tamanio));
+        List<DTO> dtos = new ArrayList<>();
+        resultado.getContent().forEach(entity -> {
+            PaisDTO dto = paisMapper.toDTO(entity);
+            dto.setCantidadAeropuertos(contarAeropuertos.applyAsLong(entity.getId()));
+            dtos.add(dto);
+        });
+        ListResponse response = new ListResponse(true, "Países encontrados", dtos);
+        response.setTotal(resultado.getTotalElements());
+        return response;
+    }
+
+    public List<String> nombresDeContinentes() {
+        List<String> nombres = new ArrayList<>();
+        continenteRepository.findAll().forEach(c -> nombres.add(c.getNombre()));
+        nombres.sort(String::compareTo);
+        return nombres;
+    }
+
+    // Deshabilitar: desaparece de las vistas y su nombre queda libre. No se puede si tiene aeropuertos habilitados.
+    @Transactional
+    public GenericResponse deshabilitar(String nombre, long aeropuertosHabilitados) {
+        PaisEntity pais = paisRepository.findByNombreAndHabilitadoTrue(nombre == null ? "" : nombre.trim())
+                .orElseThrow(() -> new G4DException(String.format("El país ('%s') no existe.", nombre)));
+        if (aeropuertosHabilitados > 0) {
+            throw new G4DException(String.format("%s tiene %d aeropuerto(s) habilitado(s): deshabilítalos primero.", pais.getNombre(), aeropuertosHabilitados));
+        }
+        pais.setHabilitado(false);
+        paisRepository.save(pais);
+        return new GenericResponse(true, String.format("País %s deshabilitado.", pais.getNombre()));
     }
 
     public ListResponse listar(ListRequest request) {

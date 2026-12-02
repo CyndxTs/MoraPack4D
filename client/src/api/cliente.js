@@ -14,9 +14,11 @@ export async function obtenerMiOperacion() {
   return { solucion: data?.solucion ?? null, estado: data?.estado ?? (data?.solucion ? "LISTA" : "SIN_DATOS"), version: data?.version ?? 0 };
 }
 
-export async function listarMisPedidos(pagina = 0, tamanio = 100) {
-  const r = await post("/cliente/pedidos", { pagina, tamanio });
-  return { pedidos: r.dtos ?? [], total: Number(r.mensaje) || (r.dtos ?? []).length };
+// filtro: EN_CURSO | ENTREGADOS (los cancelados no se listan)
+export async function listarMisPedidos(pagina = 0, tamanio = 100, filtro = null) {
+  const r = await post("/cliente/pedidos", { pagina, tamanio, filtro });
+  const total = typeof r.total === "number" ? r.total : Number(r.mensaje) || (r.dtos ?? []).length;
+  return { pedidos: r.dtos ?? [], total };
 }
 
 // Devuelve { codigo, mensaje }

@@ -156,6 +156,7 @@ export function aplicarSolucion(prev, solucion, nowMs, { acumular = false } = {}
       estado: p.estado,
       fechaHoraGeneracion: p.fechaHoraGeneracion,
       generacionMs: parseServerDateTime(p.fechaHoraGeneracion),
+      procesamientoMs: parseServerDateTime(p.fechaHoraProcesamiento),
       fechaHoraExpiracion: p.fechaHoraExpiracion,
       segmentaciones,
     };

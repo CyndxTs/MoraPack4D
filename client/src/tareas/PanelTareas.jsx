@@ -1,8 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useTareas, ETIQUETA_TIPO } from "./TareasContext";
-import { detenerSimulacion, eliminarReporte, olvidarSimulacion } from "../api/escenarios";
-import { borrarSimulacion } from "../pages/trabajador/Simulacion/simulacionStorage";
 import { formatFecha } from "../utils/fechas";
 import "./tareas.scss";
 
@@ -20,7 +18,7 @@ function textoImportacion(t) {
   return t.proceso || "En cola";
 }
 
-// Icono de estado. Terminada: al pasar el mouse (o con foco) el check se vuelve una X para quitarla
+// Icono de estado. Solo las simulaciones terminadas se descartan: al pasar el mouse el check se vuelve una X
 function Icono({ estado, onQuitar, etiqueta }) {
   if (estado === "cargando") return <span className="imp-icono imp-icono--girando" aria-hidden="true" />;
   const clase = estado === "ok" ? "ok" : estado === "aviso" ? "aviso" : "error";
@@ -43,78 +41,103 @@ function Barra({ pct, indeterminada = false, etiqueta }) {
   );
 }
 
-function ItemImportacion({ t, onQuitar }) {
+const ESTADO_TEXTO = { ok: "Completada", error: "Con error", aviso: "Completada con avisos", desconocido: "Sin confirmación" };
+
+// "Ver detalles": texto breve para tareas sin avance medible; avance (y el del lote actual) para las demás
+function Detalle({ abierto, onToggle, children }) {
+  return (
+    <>
+      <button type="button" className="imp-item__ver" aria-expanded={abierto} onClick={onToggle}>
+        {abierto ? "Ocultar detalles" : "Ver detalles"}
+      </button>
+      {abierto && <div className="imp-item__detalle">{children}</div>}
+    </>
+  );
+}
+
+function ItemImportacion({ t, saliendo }) {
   const [detalle, setDetalle] = useState(false);
   const pct = Math.round(t.general ?? 0);
   const pctTarea = t.total > 0 ? Math.min(100, Math.round((t.completado / t.total) * 100)) : 0;
   const estado = t.estado === "desconocido" ? "aviso" : t.estado;
+  const sub = t.estado === "cargando" ? (t.proceso === "En cola" ? "En cola" : `${pct}%`) : ESTADO_TEXTO[t.estado];
   return (
-    <li className={`imp-item imp-item--${estado}`}>
+    <li className={`imp-item imp-item--${estado}${saliendo ? " is-saliendo" : ""}`}>
       <div className="imp-item__fila">
-        <Icono estado={estado} onQuitar={t.estado !== "cargando" ? onQuitar : null} etiqueta={t.nombre} />
+        <Icono estado={estado} etiqueta={t.nombre} />
         <div className="imp-item__textos">
           <span className="imp-item__nombre" title={t.nombre}>{t.nombre}</span>
-          <span className="imp-item__tipo">{ETIQUETA_TIPO[t.tipo] ?? t.tipo ?? "Importación"} · {t.estado === "error" ? "con error" : t.proceso === "En cola" && t.estado === "cargando" ? "en cola" : `${pct}%`}</span>
+          <span className="imp-item__tipo">Importando {(ETIQUETA_TIPO[t.tipo] ?? t.tipo ?? "archivo").toLowerCase()} · {sub}</span>
         </div>
       </div>
-      <Barra pct={pct} etiqueta={`Avance de ${t.nombre}`} />
-      <button type="button" className="imp-item__ver" aria-expanded={detalle} onClick={() => setDetalle((v) => !v)}>
-        {detalle ? "Ocultar detalle" : "Ver detalle"}
-      </button>
-      {detalle && (
-        <div className="imp-item__detalle">
-          <span>{textoImportacion(t)}</span>
-          {t.estado === "cargando" && t.total > 0 && (
+      <Barra pct={t.estado === "error" ? pct : t.estado === "cargando" ? pct : 100} etiqueta={`Avance de ${t.nombre}`} />
+      <Detalle abierto={detalle} onToggle={() => setDetalle((v) => !v)}>
+        <span>{textoImportacion(t)}</span>
+        {t.estado === "cargando" && t.total > 0 && (
+          <>
+            <span className="imp-item__lote">{/^Guardando/i.test(t.proceso) ? `Lote ${Math.max(1, t.lote)}` : "Etapa actual"} · {pctTarea}%</span>
             <div className="imp-barra imp-barra--tarea"><span style={{ transform: `scaleX(${pctTarea / 100})` }} /></div>
-          )}
-        </div>
-      )}
+          </>
+        )}
+      </Detalle>
     </li>
   );
 }
 
-function ItemSistema({ t, onQuitar }) {
+function ItemSistema({ t, saliendo }) {
+  const [detalle, setDetalle] = useState(false);
+  const medible = typeof t.pct === "number";
+  const pct = Math.round(t.pct ?? 0);
+  const sub = t.estado === "cargando" ? (medible ? `${pct}%` : "En curso") : ESTADO_TEXTO[t.estado] ?? "Completada";
   return (
-    <li className={`imp-item imp-item--${t.estado} imp-item--sistema${t.aviso ? " imp-item--aviso-app" : ""}${t.saliendo ? " is-saliendo" : ""}`}>
+    <li className={`imp-item imp-item--${t.estado} imp-item--sistema${saliendo ? " is-saliendo" : ""}`}>
       <div className="imp-item__fila">
-        <Icono estado={t.estado} onQuitar={t.estado !== "cargando" ? onQuitar : null} etiqueta={t.titulo} />
+        <Icono estado={t.estado} etiqueta={t.titulo} />
         <div className="imp-item__textos">
-          <span className="imp-item__nombre">{t.titulo}</span>
-          {t.detalle && <span className="imp-item__tipo imp-item__tipo--multilinea">{t.detalle}</span>}
+          <span className="imp-item__nombre" title={t.titulo}>{t.titulo}</span>
+          <span className="imp-item__tipo">{sub}</span>
         </div>
       </div>
-      {t.estado === "cargando" && <Barra indeterminada etiqueta={t.titulo} />}
+      {t.estado === "cargando"
+        ? (medible ? <Barra pct={pct} etiqueta={t.titulo} /> : <Barra indeterminada etiqueta={t.titulo} />)
+        : <Barra pct={100} etiqueta={t.titulo} />}
+      <Detalle abierto={detalle} onToggle={() => setDetalle((v) => !v)}>
+        <span>{t.detalle || (t.aviso ? t.titulo : t.estado === "cargando" ? "Se está procesando en segundo plano." : "La tarea terminó.")}</span>
+        {t.sub && (
+          <>
+            <span className="imp-item__lote">{t.sub.texto} · {Math.round(t.sub.pct ?? 0)}%</span>
+            <div className="imp-barra imp-barra--tarea"><span style={{ transform: `scaleX(${(t.sub.pct ?? 0) / 100})` }} /></div>
+          </>
+        )}
+      </Detalle>
     </li>
   );
 }
 
-function ItemSimulacion({ t, onAbrir, onQuitar, abierta }) {
+function ItemSimulacion({ t, onVer, onDescartar, abierta }) {
+  const [detalle, setDetalle] = useState(false);
   const nombre = `Simulación · ${formatFecha(t.meta.inicioMs)}`;
-  const pct = Math.round(t.pct ?? 0);
-  const sub = t.fase === "iniciando" ? "Preparando el primer bloque…"
-    : t.fase === "curso" ? `En curso · ${pct}% del tiempo simulado`
-      : t.fase === "cierre" ? (t.meta.reporte ? "Completada · reporte listo" : "Completada · el server está cerrando la semana…")
-        : RESULTADO_SIM[t.resultado] ?? "Terminada";
   const terminada = t.fase === "fin" || t.fase === "cierre";
+  const pct = terminada ? 100 : Math.round(t.pct ?? 0);
+  const sub = t.fase === "iniciando" ? "Preparando…" : t.fase === "curso" ? `${pct}%` : RESULTADO_SIM[t.resultado] ?? "Completada";
+  const texto = t.fase === "iniciando" ? "Preparando el primer bloque de la simulación."
+    : t.fase === "curso" ? `${pct}% del tiempo simulado recorrido.`
+      : t.fase === "cierre" ? (t.meta.reporte ? "Completada. El reporte final está listo en su Dashboard de Estado." : "Completada. El server está cerrando la semana y generando el reporte.")
+        : `${RESULTADO_SIM[t.resultado] ?? "Terminada"}.${t.meta.mensajeColapso ? ` ${t.meta.mensajeColapso}` : ""} Ábrela con «Ver» para revisar su Dashboard de Estado.`;
   return (
     <li className={`imp-item imp-item--${t.estado} imp-item--simulacion${abierta ? " is-abierta" : ""}`}>
       <div className="imp-item__fila">
-        <Icono estado={t.estado} onQuitar={terminada ? onQuitar : null} etiqueta={nombre} />
+        <Icono estado={t.estado} onQuitar={terminada ? onDescartar : null} etiqueta={nombre} />
         <div className="imp-item__textos">
           <span className="imp-item__nombre" title={nombre}>{nombre}</span>
           <span className="imp-item__tipo">{sub}</span>
         </div>
-        {!abierta && <button type="button" className="imp-item__abrir" onClick={onAbrir}>Ver</button>}
-        {terminada && (
-          <button type="button" className="imp-item__abrir imp-item__abrir--quitar" onClick={onQuitar}
-            title={t.fase === "cierre" && !t.meta.reporte ? "Detiene la simulación en el server; su reporte ya no se generará" : "Quitar del panel y borrar su reporte"}>
-            Quitar
-          </button>
-        )}
+        {(terminada || !abierta) && <button type="button" className="imp-item__abrir" onClick={onVer}>Ver</button>}
       </div>
       {t.fase === "iniciando" || (t.fase === "cierre" && !t.meta.reporte)
         ? <Barra indeterminada etiqueta={nombre} />
         : <Barra pct={pct} etiqueta={`Avance de ${nombre}`} />}
+      <Detalle abierto={detalle} onToggle={() => setDetalle((v) => !v)}><span>{texto}</span></Detalle>
     </li>
   );
 }
@@ -148,81 +171,116 @@ function ModalSalida({ activas, onResolver }) {
   );
 }
 
-// Panel flotante abajo a la derecha. Vive dentro del router (RootLayout) para poder navegar a una simulación.
+// Cuánto se ve una tarea terminada (panel maximizado) antes de irse sola; los errores un poco más para leerlos
+const VISIBLE_OK_MS = 1400;
+const VISIBLE_ERROR_MS = 3500;
+const SALIDA_ITEM_MS = 320;
+const avanceDe = (t) => {
+  if (t.estado !== "cargando") return 100;
+  if (t.clase === "simulacion") return t.pct ?? 0;
+  if (t.clase === "importacion") return t.general ?? 0;
+  return t.pct ?? 0;
+};
+
+// Panel flotante abajo a la derecha (estilo Drive). Vive dentro del router (RootLayout) para poder navegar a una simulación.
 export default function PanelTareas() {
-  const { tareas, quitarImportacion, quitarTarea, vaciarTerminadas, salida, tareasActivas, resolverSalida } = useTareas();
+  const { tareas, quitar, vaciarTerminadas, descartarSimulacion, salida, tareasActivas, resolverSalida } = useTareas();
   const navigate = useNavigate();
   const location = useLocation();
   const [minimizado, setMinimizado] = useState(false);
   const [saliendo, setSaliendo] = useState(false);
+  const [itemsSaliendo, setItemsSaliendo] = useState(() => new Set());
+  const timers = useRef(new Map());
   const enCurso = tareas.filter((t) => t.estado === "cargando").length;
   const haySimulaciones = tareas.some((t) => t.clase === "simulacion");
-  // Un aviso con su propio tiempo (p. ej. "El servidor está desactivado") se queda hasta que se quite solo
-  const hayTemporizadas = tareas.some((t) => t.temporizada);
-  const cantidad = useRef(tareas.length);
+  const huboTareas = useRef(false);
+  const clave = (t) => `${t.clase}:${t.id}`;
 
-  // Una tarea nueva vuelve a mostrar el panel abierto
+  // El panel aparece (o reaparece) con una tarea nueva: abre maximizado. Si ya tenía tareas, conserva su estado.
   useEffect(() => {
-    if (tareas.length > cantidad.current) { setMinimizado(false); setSaliendo(false); }
-    cantidad.current = tareas.length;
-  }, [tareas.length]);
+    if (tareas.length > 0 && !huboTareas.current) { setMinimizado(false); setSaliendo(false); }
+    if (tareas.length > 0 && saliendo && enCurso > 0) setSaliendo(false);
+    huboTareas.current = tareas.length > 0;
+  }, [tareas.length, enCurso, saliendo]);
 
-  // Todo terminó: espera, se minimiza solo y sale. Con simulaciones abiertas el panel se queda (no se van solas).
+  // Maximizado y con otras tareas aún en el panel: cada terminada se va sola al toque (con animación)
+  const terminadas = tareas.filter((t) => t.clase !== "simulacion" && t.estado !== "cargando");
+  const firmaTerminadas = terminadas.map((t) => `${clave(t)}|${t.estado}`).join(",");
   useEffect(() => {
-    if (tareas.length === 0 || enCurso > 0) return undefined;
-    if (haySimulaciones || hayTemporizadas) {
-      const t = setTimeout(vaciarTerminadas, 3300);
+    const individual = !minimizado && (enCurso > 0 || haySimulaciones);
+    const vivas = new Set(terminadas.map(clave));
+    timers.current.forEach((t, k) => { if (!vivas.has(k) || !individual) { clearTimeout(t); timers.current.delete(k); } });
+    if (!individual) return;
+    terminadas.forEach((t) => {
+      const k = clave(t);
+      if (timers.current.has(k)) return;
+      const espera = t.estado === "ok" ? VISIBLE_OK_MS : VISIBLE_ERROR_MS;
+      timers.current.set(k, setTimeout(() => {
+        setItemsSaliendo((prev) => new Set(prev).add(k));
+        timers.current.set(k, setTimeout(() => {
+          timers.current.delete(k);
+          quitar(t);
+          setItemsSaliendo((prev) => { const sig = new Set(prev); sig.delete(k); return sig; });
+        }, SALIDA_ITEM_MS));
+      }, espera));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [firmaTerminadas, minimizado, enCurso, haySimulaciones, quitar]);
+  useEffect(() => () => timers.current.forEach((t) => clearTimeout(t)), []);
+
+  // Todo terminó. Maximizado: se cierra rápido y sale. Minimizado: sale. Con simulaciones el panel se queda.
+  const hayError = terminadas.some((t) => t.estado !== "ok");
+  useEffect(() => {
+    if (tareas.length === 0 || enCurso > 0 || !terminadas.length) return undefined;
+    if (haySimulaciones) {
+      if (!minimizado) return undefined; // maximizado: las quita la regla individual
+      const t = setTimeout(vaciarTerminadas, 900);
       return () => clearTimeout(t);
     }
-    const t1 = setTimeout(() => setMinimizado(true), 1800);
-    const t2 = setTimeout(() => setSaliendo(true), 2900);
-    const t3 = setTimeout(() => { vaciarTerminadas(); setSaliendo(false); setMinimizado(false); }, 3300);
+    const espera = minimizado ? 700 : (hayError ? VISIBLE_ERROR_MS : VISIBLE_OK_MS);
+    const t1 = setTimeout(() => setMinimizado(true), espera);
+    const t2 = setTimeout(() => setSaliendo(true), espera + (minimizado ? 0 : 300));
+    const t3 = setTimeout(() => { vaciarTerminadas(); setSaliendo(false); }, espera + (minimizado ? 0 : 300) + 340);
     return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); };
-  }, [tareas.length, enCurso, haySimulaciones, hayTemporizadas, vaciarTerminadas]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tareas.length, enCurso, haySimulaciones, hayError, firmaTerminadas, vaciarTerminadas]);
 
-  const cerrarSimulacion = async (t) => {
-    const ruta = `${BASE_SIMULACION}/${t.id}`;
-    if (location.pathname === ruta) navigate(BASE_SIMULACION, { replace: true, state: { nueva: true } });
-    // Completada pero el server aún la cierra: se detiene (el reporte que faltaba ya no se genera)
-    if (!t.meta?.terminada) detenerSimulacion(t.id).catch(() => {});
-    borrarSimulacion(t.id);
-    olvidarSimulacion(t.id).catch(() => {});
-    if (t.meta?.reporte) eliminarReporte(t.meta.reporte).catch(() => {});
+  const rutaDe = (t) => `${BASE_SIMULACION}/${t.id}`;
+  const verSimulacion = (t) => {
+    const terminada = t.fase === "fin" || t.fase === "cierre";
+    // Terminada: abre su Dashboard de Estado final (la tarea acaba al cerrarlo)
+    navigate(rutaDe(t), terminada ? { state: { dashboard: Date.now() } } : undefined);
+  };
+  const descartar = (t) => {
+    if (location.pathname === rutaDe(t)) navigate(BASE_SIMULACION, { replace: true, state: { nueva: true } });
+    descartarSimulacion(t.id);
   };
 
   const modal = salida ? <ModalSalida activas={tareasActivas} onResolver={resolverSalida} /> : null;
   if (tareas.length === 0) return modal;
 
-  const conAvance = tareas.filter((t) => t.clase !== "sistema");
-  const promedio = conAvance.length
-    ? Math.round(conAvance.reduce((s, t) => s + (t.estado === "cargando" ? (t.clase === "simulacion" ? t.pct ?? 0 : t.general ?? 0) : 100), 0) / conAvance.length)
-    : null;
-  const titulo = enCurso > 0
-    ? `${enCurso} ${enCurso === 1 ? "tarea en curso" : "tareas en curso"}`
-    : tareas.some((t) => t.estado === "error") ? "Tareas con errores" : haySimulaciones ? "Simulaciones" : "Tareas terminadas";
+  const pct = Math.round(tareas.reduce((s, t) => s + avanceDe(t), 0) / tareas.length);
 
   return (
     <>
-      <section className={`imp-panel${minimizado ? " is-minimizado" : ""}${saliendo || tareas.every((t) => t.saliendo) ? " is-saliendo" : ""}`} aria-live="polite" aria-label="Tareas en segundo plano">
+      <section className={`imp-panel${minimizado ? " is-minimizado" : ""}${saliendo ? " is-saliendo" : ""}`} aria-live="polite" aria-label="Tareas en curso">
         <header className="imp-panel__cabecera">
-          <span className="imp-panel__titulo">{titulo}</span>
-          {enCurso > 0 && promedio != null && <span className="imp-panel__pct">{promedio}%</span>}
+          <span className="imp-panel__titulo">Tareas en curso</span>
+          <span className="imp-panel__pct">{pct}%</span>
           <button type="button" className="imp-panel__min" onClick={() => setMinimizado((v) => !v)} aria-label={minimizado ? "Mostrar tareas" : "Minimizar tareas"} aria-expanded={!minimizado}>
             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
           </button>
         </header>
-        {minimizado && enCurso > 0 && (promedio != null
-          ? <div className="imp-barra imp-barra--mini"><span style={{ transform: `scaleX(${promedio / 100})` }} /></div>
-          : <div className="imp-barra imp-barra--mini imp-barra--indeterminada"><span /></div>)}
+        {minimizado && <div className="imp-barra imp-barra--mini"><span style={{ transform: `scaleX(${pct / 100})` }} /></div>}
         <div className="imp-panel__cuerpo">
           <ul className="imp-lista">
             {tareas.map((t) => {
-              if (t.clase === "importacion") return <ItemImportacion key={`i-${t.id}`} t={t} onQuitar={() => quitarImportacion(t.id)} />;
+              const k = clave(t);
+              if (t.clase === "importacion") return <ItemImportacion key={k} t={t} saliendo={itemsSaliendo.has(k)} />;
               if (t.clase === "simulacion") {
-                const ruta = `${BASE_SIMULACION}/${t.id}`;
-                return <ItemSimulacion key={`s-${t.id}`} t={t} abierta={location.pathname === ruta} onAbrir={() => navigate(ruta)} onQuitar={() => cerrarSimulacion(t)} />;
+                return <ItemSimulacion key={k} t={t} abierta={location.pathname === rutaDe(t)} onVer={() => verSimulacion(t)} onDescartar={() => descartar(t)} />;
               }
-              return <ItemSistema key={`t-${t.id}`} t={t} onQuitar={() => quitarTarea(t.id)} />;
+              return <ItemSistema key={k} t={t} saliendo={itemsSaliendo.has(k)} />;
             })}
           </ul>
         </div>

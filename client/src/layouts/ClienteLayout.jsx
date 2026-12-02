@@ -10,7 +10,8 @@ import "./layouts.scss";
 export default function ClienteLayout() {
   const { usuario, logout } = useAuth();
   const navigate = useNavigate();
-  const salir = async () => { await logout(); navigate("/"); };
+  // Directo al inicio, sin modal ni pantalla de bloqueo
+  const salir = async () => { navigate("/", { replace: true }); await logout(); };
   // Al iniciar sesión (o recargar) se pide la operación del cliente una vez; luego llega en vivo
   useEffect(() => { iniciarDatosCliente(usuario?.codigo); }, [usuario?.codigo]);
   return (

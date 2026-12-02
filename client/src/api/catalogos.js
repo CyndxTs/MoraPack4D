@@ -39,7 +39,6 @@ export const filtrarUsuarios = (modelo, pagina, tamanio) => filtrar("usuarios", 
 export const crearUsuario = (datos) => post("/usuarios/crear", datos);
 export const cambiarRolUsuario = (codigo, rol) => post("/usuarios/cambiar-rol", { codigo, rol });
 export const cambiarEstadoUsuario = (codigo, estado) => post("/usuarios/cambiar-estado", { codigo, estado });
-export const eliminarUsuario = (codigo) => post("/usuarios/eliminar", { codigo });
 
 // ---------- Datos de la operación guardados en BD ----------
 export const listarRutas = (pagina, tamanio) => listar("rutas", pagina, tamanio);
@@ -81,4 +80,17 @@ export async function buscarPlanesPagina(filtros, pagina, tamanio) {
   const r = await post("/planes/buscar", { ...filtros, pagina, tamanio });
   return { filas: r.dtos ?? [], total: typeof r.total === "number" ? r.total : null };
 }
-export const probarCorreo = () => post("/usuarios/correo-prueba");
+
+// ---------- Búsquedas paginadas en BD (LIKE) + deshabilitar (soft-delete; el identificador queda libre) ----------
+async function buscarPagina(recurso, { texto = "", filtro = null } = {}, pagina, tamanio) {
+  const r = await post(`/${recurso}/buscar`, { texto: texto.trim() || null, filtro: filtro || null, pagina, tamanio });
+  return { filas: r.dtos ?? [], total: typeof r.total === "number" ? r.total : null };
+}
+export const buscarPaisesPagina = (f, pagina, tamanio) => buscarPagina("paises", f, pagina, tamanio);
+export const buscarAeropuertosPagina = (f, pagina, tamanio) => buscarPagina("aeropuertos", f, pagina, tamanio);
+export const buscarEventosPagina = (f, pagina, tamanio) => buscarPagina("eventos", f, pagina, tamanio);
+export const listarContinentes = () => post("/paises/continentes");
+export const deshabilitarPais = (nombre) => post("/paises/deshabilitar", { codigo: nombre });
+export const deshabilitarAeropuerto = (codigo) => post("/aeropuertos/deshabilitar", { codigo });
+export const deshabilitarPlan = (codigo) => post("/planes/deshabilitar", { codigo });
+export const deshabilitarEvento = (codigo) => post("/eventos/deshabilitar", { codigo });

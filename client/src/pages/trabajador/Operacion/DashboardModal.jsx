@@ -1,5 +1,4 @@
-import React, { useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useEffect, useMemo } from "react";
 import { Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { calcularVista } from "../../../scenario/vista";
 import { formatFecha } from "../../../utils/fechas";
@@ -19,9 +18,17 @@ function Kpi({ label, value, hint, tono }) {
   );
 }
 
-// Resumen de la operación, por encima del mapa. Se cierra y se vuelve a abrir con el botón "Dashboard".
-export default function DashboardModal({ escenario, nowMs, onClose }) {
-  const navigate = useNavigate();
+/**
+ * Dashboard de Estado (operación o simulación): métricas calculadas en el cliente con el escenario acumulado,
+ * la alerta de colapso (si la hay) y las acciones del reporte.
+ *  - subtitulo: texto bajo el título · alerta: { titulo, mensaje } del colapso · acciones: botones del pie
+ */
+export default function DashboardModal({ escenario, nowMs, onClose, subtitulo, alerta, acciones }) {
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
   const vista = useMemo(() => calcularVista(escenario, nowMs), [escenario, nowMs]);
   const m = escenario.metricas;
 
@@ -41,22 +48,27 @@ export default function DashboardModal({ escenario, nowMs, onClose }) {
   ];
   const hayPedidos = pedidos.some((p) => p.valor > 0);
 
-  const ir = (ruta) => { onClose(); navigate(ruta); };
-
   return (
     <div className="dash-overlay" onClick={onClose}>
-      <div className="dash-content" onClick={(e) => e.stopPropagation()}>
+      <div className="dash-content" role="dialog" aria-modal="true" aria-label="Dashboard de Estado" onClick={(e) => e.stopPropagation()}>
         <header className="dash-header">
           <div>
-            <h3>Dashboard de la operación</h3>
+            <h3>Dashboard de Estado</h3>
             <span className="dash-subtitle">
-              {escenario.recibidoEn
+              {subtitulo ?? (escenario.recibidoEn
                 ? `Última planificación recibida: ${formatFecha(escenario.recibidoEn, true)} (${zonaCorta()})`
-                : "Aún no hay una planificación de la operación desde que el server arrancó."}
+                : "Aún no hay una planificación desde que el server arrancó.")}
             </span>
           </div>
           <button className="dash-close" onClick={onClose} title="Cerrar">✕</button>
         </header>
+
+        {alerta && (
+          <section className="dash-alerta" role="alert">
+            <strong>{alerta.titulo}</strong>
+            <span>{alerta.mensaje}</span>
+          </section>
+        )}
 
         <section className="dash-kpis">
           <Kpi label="Pedidos en proceso" value={vista.orders.enProceso.length} />
@@ -64,7 +76,7 @@ export default function DashboardModal({ escenario, nowMs, onClose }) {
           <Kpi label="No atendidos" value={escenario.noAtendidos.length} tono={escenario.noAtendidos.length ? "danger" : null} />
           <Kpi label="Vuelos en el aire" value={vista.activeFlights.length} hint={`${vista.upcomingFlights.length} próximos`} />
           <Kpi label="Ocupación de flota" value={`${vista.fleet.percentage.toFixed(1)}%`} hint={`${vista.fleet.totalOccupied} / ${vista.fleet.totalMax} u.`} />
-          <Kpi label="Rutas con vuelos activos" value={vista.routesNow.length} />
+          <Kpi label="Aeropuertos con carga" value={vista.airports.filter((a) => !a.esSede && a.stockActual > 0).length} />
         </section>
 
         <section className="dash-grid">
@@ -136,12 +148,8 @@ export default function DashboardModal({ escenario, nowMs, onClose }) {
         </section>
 
         <footer className="dash-footer">
-          <div className="dash-links">
-            <button onClick={() => ir("/trabajador/pedidos")}>Gestionar pedidos</button>
-            <button onClick={() => ir("/trabajador/planes")}>Planes y eventos</button>
-            <button onClick={() => ir("/trabajador/simulacion")}>Simulación</button>
-          </div>
-          <button className="btn green" onClick={onClose}>Ver la operación en el mapa</button>
+          <div className="dash-acciones">{acciones}</div>
+          <button type="button" className="boton boton--fantasma" onClick={onClose}>Cerrar</button>
         </footer>
       </div>
     </div>

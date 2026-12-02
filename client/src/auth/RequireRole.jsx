@@ -4,17 +4,20 @@ import { useAuth } from "./AuthContext";
 import { RUTA_INICIO_POR_ROL, puedeEntrar } from "./session";
 import "./requireRole.scss";
 
-// Protege un grupo de rutas. Sin sesión: se queda en la URL y abre el modal de acceso. Con otro rol: a su inicio.
+// Protege un grupo de rutas. Sesión expirada: pantalla de bloqueo + modal de acceso en la misma URL.
+// Sin sesión por otra causa (recargar la página, cerrar sesión, entrar por enlace): al inicio sin sesión.
+// Con otro rol: a su inicio.
 export default function RequireRole({ roles, children }) {
-  const { usuario, abrirAuth, modal, estaSaliendo } = useAuth();
+  const { usuario, abrirAuth, modal, estaSaliendo, expirada } = useAuth();
   const location = useLocation();
   const desde = location.pathname + location.search;
 
   useEffect(() => {
-    if (!usuario && !modal && !estaSaliendo()) abrirAuth("login", { desde });
+    if (!usuario && expirada && !modal && !estaSaliendo()) abrirAuth("login", { desde });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [usuario]);
 
+  if (!usuario && !expirada) return <Navigate to="/" replace />;
   if (!usuario) {
     return (
       <div className="acceso-requerido">

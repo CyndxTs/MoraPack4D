@@ -1,71 +1,90 @@
-import React, { useEffect, useMemo, useState } from "react";
-import { BarraFiltros, Campo, Etiqueta, IconoMas, Modal, PaginaGestion, Paginador, Segmentado, Tabla } from "../../components/Gestion/Gestion";
-import { CATALOGO_PAISES, invalidarCatalogo, useAeropuertos, usePaises } from "../../api/catalogos";
+import React, { useEffect, useState } from "react";
+import { BarraFiltros, Campo, ConfirmarDeshabilitar, Etiqueta, IconoMas, Modal, PaginaGestion, Paginador, Tabla } from "../../components/Gestion/Gestion";
+import { buscarPaisesPagina, CATALOGO_PAISES, deshabilitarPais, invalidarCatalogo, listarContinentes } from "../../api/catalogos";
 import { registrarPais } from "../../api/importacion";
 import { useNotify } from "../../notifications/NotificationContext";
-import { TAMANIO_PAGINA } from "../../config";
+import { useTablaServidor } from "../../paginacion/useTablaServidor";
+import { invalidarPaginado } from "../../paginacion/usePaginado";
+import { conTarea } from "../../tareas/bus";
 
 const husoTexto = (h) => `UTC${h >= 0 ? "+" : "−"}${Math.abs(h)}`;
+const VACIOS = { filtro: "" };
 
-// Países y continentes soportados (cada usuario y cada aeropuerto pertenecen a un país)
+// Países soportados (cada usuario y cada aeropuerto pertenecen a uno). Búsqueda y paginación en la BD.
 export default function Ubicaciones() {
   const notify = useNotify();
-  // Catálogos en memoria de la sesión: volver a esta pantalla no los vuelve a pedir (botón de recargar para eso)
-  const onError = (e) => notify("danger", e.message);
-  const { datos: paises, cargando: cargandoPaises, recargar: recargarPaises } = usePaises({ onError });
-  const { datos: aeropuertos, cargando: cargandoAeropuertos, recargar: recargarAeropuertos } = useAeropuertos({ onError });
-  const cargando = cargandoPaises || cargandoAeropuertos;
-  const [texto, setTexto] = useState("");
-  const [continente, setContinente] = useState("");
-  const [pagina, setPagina] = useState(1);
-  const [modal, setModal] = useState(false);
+  const [continentes, setContinentes] = useState([]);
+  const [borrador, setBorrador] = useState(VACIOS);
+  const [panel, setPanel] = useState(false);
+  const [modal, setModal] = useState(null); // "registrar" | { deshabilitar }
 
-  const recargar = () => { recargarPaises(); recargarAeropuertos(); };
+  useEffect(() => { listarContinentes().then((r) => setContinentes(Array.isArray(r) ? r : [])).catch(() => {}); }, []);
 
-  const continentes = useMemo(() => {
-    const m = new Map();
-    paises.forEach((p) => m.set(p.continente, (m.get(p.continente) ?? 0) + 1));
-    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], "es"));
-  }, [paises]);
-  const porPais = useMemo(() => {
-    const m = new Map();
-    aeropuertos.forEach((a) => m.set(a.pais, (m.get(a.pais) ?? 0) + 1));
-    return m;
-  }, [aeropuertos]);
-
-  const filtrados = useMemo(() => {
-    const t = texto.trim().toLowerCase();
-    return paises
-      .filter((p) => (!continente || p.continente === continente) && (!t || p.nombre.toLowerCase().includes(t)))
-      .sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
-  }, [paises, texto, continente]);
-  useEffect(() => setPagina(1), [texto, continente]);
-  const total = Math.max(1, Math.ceil(filtrados.length / TAMANIO_PAGINA));
+  const tabla = useTablaServidor({
+    recurso: "paises",
+    etiqueta: "países",
+    filtrosIniciales: VACIOS,
+    cargar: buscarPaisesPagina,
+    onError: (e) => notify("danger", e.message),
+  });
+  const aplicar = (f = borrador) => { tabla.setFiltros(f); setBorrador(f); setPanel(false); };
+  const activos = tabla.filtros.filtro ? [{ clave: "filtro", texto: tabla.filtros.filtro }] : [];
+  const refrescar = () => { invalidarPaginado("paises"); invalidarCatalogo(CATALOGO_PAISES); };
 
   const columnas = [
     { label: "País", key: "nombre", render: (p) => <span className="codigo">{p.nombre}</span> },
     { label: "Continente", key: "continente" },
     { label: "Huso horario", key: "husoHorario", render: (p) => husoTexto(p.husoHorario) },
-    { label: "Aeropuertos", key: "aeropuertos", alinear: "derecha", render: (p) => (porPais.get(p.nombre) ? <Etiqueta tono="info">{porPais.get(p.nombre)}</Etiqueta> : <span className="tenue">0</span>) },
+    { label: "Aeropuertos", key: "cantidadAeropuertos", alinear: "derecha", render: (p) => (p.cantidadAeropuertos ? <Etiqueta tono="info">{p.cantidadAeropuertos}</Etiqueta> : <span className="tenue">0</span>) },
+    {
+      label: "", key: "acciones", alinear: "derecha",
+      render: (p) => (
+        <button type="button" className="accion-tabla accion-tabla--peligro" disabled={p.cantidadAeropuertos > 0}
+          title={p.cantidadAeropuertos > 0 ? "Tiene aeropuertos habilitados: deshabilítalos primero" : undefined}
+          onClick={() => setModal({ deshabilitar: p })}>Deshabilitar</button>
+      ),
+    },
   ];
 
   return (
     <PaginaGestion
-      titulo="Países y continentes"
+      titulo="Países"
       descripcion="Países soportados por el sistema. Cada usuario y cada aeropuerto pertenece a uno; su huso horario define la hora que ve el usuario."
-      onRecargar={recargar}
-      recargando={cargando}
-      acciones={<button type="button" className="boton boton--primario" onClick={() => setModal(true)}><IconoMas /> Registrar país</button>}
+      acciones={<button type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar país</button>}
     >
-      <BarraFiltros busqueda={texto} onBusqueda={setTexto} placeholder="Buscar país" resumen={!cargando && `${filtrados.length} de ${paises.length} países`} />
-      <div style={{ marginBottom: 14 }}>
-        <Segmentado nombre="Continente" value={continente} onChange={setContinente}
-          opciones={[{ value: "", label: `Todos (${paises.length})` }, ...continentes.map(([c, n]) => ({ value: c, label: `${c} (${n})` }))]} />
-      </div>
-      <Tabla columnas={columnas} filas={filtrados.slice((pagina - 1) * TAMANIO_PAGINA, pagina * TAMANIO_PAGINA)} cargando={cargando} clave="nombre" vacio="No hay países con estos filtros." />
-      <Paginador pagina={pagina} total={total} hayMas={pagina < total} onCambiar={setPagina} />
+      <BarraFiltros
+        onRecargar={tabla.recargar} recargando={tabla.recargando}
+        busqueda={tabla.texto} onBusqueda={tabla.cambiarTexto} onBuscar={tabla.aplicarTexto} onLimpiarBusqueda={tabla.limpiarTexto}
+        placeholder="Buscar país"
+        abierto={panel} onAlternar={() => { setBorrador(tabla.filtros); setPanel((v) => !v); }}
+        activos={activos} onQuitar={() => aplicar(VACIOS)} onLimpiar={() => aplicar(VACIOS)} onAplicar={() => aplicar()}
+      >
+        <Campo label="Continente">
+          <select value={borrador.filtro} onChange={(e) => setBorrador({ filtro: e.target.value })}>
+            <option value="">Todos</option>
+            {continentes.map((c) => <option key={c} value={c}>{c}</option>)}
+          </select>
+        </Campo>
+      </BarraFiltros>
+      <Tabla columnas={columnas} filas={tabla.filas} cargando={tabla.cargando} clave="nombre" vacio="No hay países con estos filtros." />
+      <Paginador pagina={tabla.pagina} total={tabla.totalPaginas} hayMas={tabla.hayMas} onCambiar={tabla.setPagina} />
 
-      {modal && <RegistrarPais continentes={continentes.map(([c]) => c)} onCerrar={() => setModal(false)} onListo={() => { setModal(false); invalidarCatalogo(CATALOGO_PAISES); }} />}
+      {modal === "registrar" && <RegistrarPais continentes={continentes} onCerrar={() => setModal(null)} onListo={() => { setModal(null); refrescar(); }} />}
+      {modal?.deshabilitar && (
+        <ConfirmarDeshabilitar
+          titulo={`Deshabilitar ${modal.deshabilitar.nombre}`}
+          descripcion="El país deja de aparecer y ya no se podrá elegir para usuarios ni aeropuertos. No se puede deshacer; su nombre queda libre para registrar otro."
+          cambios={[
+            { campo: "País", antes: modal.deshabilitar.nombre, despues: "Deshabilitado" },
+            { campo: "Continente", antes: modal.deshabilitar.continente, despues: "—" },
+          ]}
+          onCerrar={() => setModal(null)}
+          onConfirmar={() => {
+            const p = modal.deshabilitar;
+            setModal(null);
+            conTarea({ titulo: `Deshabilitando ${p.nombre}` }, () => deshabilitarPais(p.nombre)).then(refrescar).catch(() => {});
+          }} />
+      )}
     </PaginaGestion>
   );
 }
@@ -75,6 +94,7 @@ function RegistrarPais({ continentes, onCerrar, onListo }) {
   const [nombre, setNombre] = useState("");
   const [huso, setHuso] = useState("-5");
   const [continente, setContinente] = useState(continentes[0] ?? "");
+  useEffect(() => { if (!continente && continentes[0]) setContinente(continentes[0]); }, [continentes, continente]);
   const [nuevoContinente, setNuevoContinente] = useState("");
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState(null);

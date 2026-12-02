@@ -25,7 +25,6 @@ public class ParametrosEntity {
     @Column(name = "max_dias_entrega_intercontinental", nullable = false)
     private Integer maxDiasEntregaIntercontinental = 3;
 
-
     @Column(name = "max_horas_recojo", nullable = false)
     private Double maxHorasRecojo = 2.0;
 
@@ -39,16 +38,16 @@ public class ParametrosEntity {
     private Double probabilidadReplanificacion = 0.350;
 
     @Column(name = "d_min", nullable = false)
-    private Double dMin = 0.005;
+    private Double dMin = 0.015;
 
     @Column(name = "i_max", nullable = false)
-    private Integer iMax = 3;
+    private Integer iMax = 2;
 
     @Column(name = "ele_min", nullable = false)
     private Integer eleMin = 1;
 
     @Column(name = "ele_max", nullable = false)
-    private Integer eleMax = 2;
+    private Integer eleMax = 3;
 
     @Column(name = "k_min", nullable = false)
     private Integer kMin = 3;
@@ -57,10 +56,10 @@ public class ParametrosEntity {
     private Integer kMax = 5;
 
     @Column(name = "n_max", nullable = false)
-    private Integer nMax = 6;
+    private Integer nMax = 5;
 
     @Column(name = "t_max", nullable = false)
-    private Integer tMax = 7;
+    private Integer tMax = 15;
 
     @Column(name = "f_ua", nullable = false)
     private Double factorDeUmbralDeAberracion = 1.015;
@@ -77,25 +76,44 @@ public class ParametrosEntity {
     @Column(name = "f_lj", nullable = false)
     private Double factorDeLejania = 0.0085;
 
-    // Operación: replanificación automática y purga (las gobierna el server con @Scheduled)
     @Column(name = "replanificacion_automatica", nullable = false)
     private Boolean replanificacionAutomatica = false;
 
-    @Column(name = "minutos_espera_replanificacion", nullable = false)
-    private Integer minutosEsperaReplanificacion = 15;
+    @Column(name = "replanificar_al_registrar_pedido", nullable = false)
+    private Boolean replanificarAlRegistrarPedido = false;
 
     @Column(name = "replanificar_al_registrar_evento", nullable = false)
     private Boolean replanificarAlRegistrarEvento = false;
 
-    @Column(name = "segundos_umbral_replanificacion", nullable = false)
-    private Integer segundosUmbralReplanificacion = 180;
+    @Column(name = "minutos_espera_replanificacion", nullable = false)
+    private Integer minutosEsperaReplanificacion = 15;
+
+    @Column(name = "minutos_umbral_replanificacion", nullable = false)
+    private Integer minutosUmbralReplanificacion = 5;
 
     @Column(name = "purga_automatica", nullable = false)
     private Boolean purgaAutomatica = true;
 
-    // Web: muestra a todos el chequeo de salud del server/BD al entrar (útil con planes gratuitos que se duermen)
+    @Column(name = "minutos_espera_purga", nullable = false)
+    private Integer minutosEsperaPurga = 60;
+
     @Column(name = "verificar_salud", nullable = false)
     private Boolean verificarSalud = true;
+
+    @Column(name = "max_simulaciones_usuario", nullable = false)
+    private Integer maxSimulacionesUsuario = 3;
+
+    @Column(name = "max_importaciones_usuario", nullable = false)
+    private Integer maxImportacionesUsuario = 5;
+
+    @Column(name = "max_exportaciones_usuario", nullable = false)
+    private Integer maxExportacionesUsuario = 5;
+
+    @Column(name = "precio_producto", nullable = false, precision = 10, scale = 2)
+    private java.math.BigDecimal precioProducto = new java.math.BigDecimal("69.67");
+
+    @Column(name = "max_pedidos_en_curso_cliente", nullable = false)
+    private Integer maxPedidosEnCursoCliente = 10;
 
     @Transient
     private List<String> codOrigenes = new ArrayList<>();
@@ -161,12 +179,26 @@ public class ParametrosEntity {
     public void setMinutosEsperaReplanificacion(Integer minutosEsperaReplanificacion) { this.minutosEsperaReplanificacion = minutosEsperaReplanificacion; }
     public Boolean getReplanificarAlRegistrarEvento() { return replanificarAlRegistrarEvento; }
     public void setReplanificarAlRegistrarEvento(Boolean replanificarAlRegistrarEvento) { this.replanificarAlRegistrarEvento = replanificarAlRegistrarEvento; }
-    public Integer getSegundosUmbralReplanificacion() { return segundosUmbralReplanificacion; }
-    public void setSegundosUmbralReplanificacion(Integer segundosUmbralReplanificacion) { this.segundosUmbralReplanificacion = segundosUmbralReplanificacion; }
     public Boolean getPurgaAutomatica() { return purgaAutomatica; }
     public void setPurgaAutomatica(Boolean purgaAutomatica) { this.purgaAutomatica = purgaAutomatica; }
     public Boolean getVerificarSalud() { return verificarSalud; }
     public void setVerificarSalud(Boolean verificarSalud) { this.verificarSalud = verificarSalud; }
     public List<String> getCodOrigenes() { return codOrigenes; }
     public void setCodOrigenes(List<String> codOrigenes) { this.codOrigenes = codOrigenes; }
+    public Boolean getReplanificarAlRegistrarPedido() { return replanificarAlRegistrarPedido; }
+    public void setReplanificarAlRegistrarPedido(Boolean replanificarAlRegistrarPedido) { this.replanificarAlRegistrarPedido = replanificarAlRegistrarPedido; }
+    public Integer getMinutosUmbralReplanificacion() { return minutosUmbralReplanificacion; }
+    public void setMinutosUmbralReplanificacion(Integer minutosUmbralReplanificacion) { this.minutosUmbralReplanificacion = minutosUmbralReplanificacion; }
+    public Integer getMinutosEsperaPurga() { return minutosEsperaPurga; }
+    public void setMinutosEsperaPurga(Integer minutosEsperaPurga) { this.minutosEsperaPurga = minutosEsperaPurga; }
+    public Integer getMaxSimulacionesUsuario() { return maxSimulacionesUsuario; }
+    public void setMaxSimulacionesUsuario(Integer maxSimulacionesUsuario) { this.maxSimulacionesUsuario = maxSimulacionesUsuario; }
+    public Integer getMaxImportacionesUsuario() { return maxImportacionesUsuario; }
+    public void setMaxImportacionesUsuario(Integer maxImportacionesUsuario) { this.maxImportacionesUsuario = maxImportacionesUsuario; }
+    public Integer getMaxExportacionesUsuario() { return maxExportacionesUsuario; }
+    public void setMaxExportacionesUsuario(Integer maxExportacionesUsuario) { this.maxExportacionesUsuario = maxExportacionesUsuario; }
+    public java.math.BigDecimal getPrecioProducto() { return precioProducto; }
+    public void setPrecioProducto(java.math.BigDecimal precioProducto) { this.precioProducto = precioProducto; }
+    public Integer getMaxPedidosEnCursoCliente() { return maxPedidosEnCursoCliente; }
+    public void setMaxPedidosEnCursoCliente(Integer maxPedidosEnCursoCliente) { this.maxPedidosEnCursoCliente = maxPedidosEnCursoCliente; }
 }

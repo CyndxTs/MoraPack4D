@@ -2,7 +2,8 @@ import React, { useState } from "react";
 import { formatCompactNumber } from "../utils/format";
 import { estadoDeFlota } from "./vista";
 
-function Card({ icon, iconStyle, title, collapsedArrow = "▲", expandedArrow = "▼", defaultCollapsed = false, children }) {
+// Leyenda y estado de flota empiezan minimizados en todas las vistas
+function Card({ icon, iconStyle, title, collapsedArrow = "▲", expandedArrow = "▼", defaultCollapsed = true, children }) {
   const [collapsed, setCollapsed] = useState(defaultCollapsed);
   return (
     <div className={`legend-card ${collapsed ? "legend-card--collapsed" : ""}`}>
@@ -74,3 +75,21 @@ export function ControlRow({ label, value, color }) {
 }
 
 export const ControlDivider = () => <hr className="control-divider" />;
+
+// Mini tabla de tiempos del panel de controles (horas en la zona de la sesión)
+export function TablaTiempos({ filas }) {
+  return (
+    <table className="tabla-tiempos">
+      <tbody>
+        {filas.map(([etiqueta, valor, tono]) => (
+          <tr key={etiqueta}><th scope="row">{etiqueta}</th><td className={tono ? `is-${tono}` : undefined}>{valor}</td></tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+// Botones del panel de controles, uno por fila y en el orden pedido
+export function AccionesControles({ children }) {
+  return <div className="acciones-controles">{children}</div>;
+}

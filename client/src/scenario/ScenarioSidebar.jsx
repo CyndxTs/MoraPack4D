@@ -3,12 +3,26 @@ import React, { useState } from "react";
 import hideIcon from "../assets/icons/hide-sidebar.png";
 import { AirportInfoPanel, FlightInfoPanel, OrderInfoPanel, RouteInfoPanel } from "./InfoPanels";
 import { getAirportOccupancyClass } from "./vista";
+import { rutaDePedido } from "./rutaPedido";
+import TarjetaPedido from "../components/TarjetaPedido/TarjetaPedido";
+import { Interruptor } from "../components/Gestion/Gestion";
 
 const vacio = (texto) => <div style={{ padding: "20px", textAlign: "center", color: "var(--tinta-3)" }}>{texto}</div>;
 
+// Búsqueda de una pestaña con X para limpiarla (los selectores de la sección no se tocan)
+function Busqueda({ value, onChange, placeholder }) {
+  return (
+    <label className="sidebar-busqueda">
+      <input type="text" value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Escape" && value) { e.stopPropagation(); onChange(""); } }} />
+      {value && <button type="button" aria-label="Limpiar búsqueda" onClick={() => onChange("")}>×</button>}
+    </label>
+  );
+}
+
 // Panel lateral común a Operación y Simulación (antes había dos copias casi idénticas)
 export default function ScenarioSidebar({
-  collapsed, setCollapsed, pinned, setPinned,
+  collapsed, setCollapsed,
   tab, setTab,
   nowMs, escenario, vista,
   selected, onClearSelection, seleccionDetalle,
@@ -71,13 +85,6 @@ export default function ScenarioSidebar({
       <div className="sidebar-header">
         <span className="sidebar-title">{isDetailView ? "Detalle" : "MoraPack"}</span>
         <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-          <button
-            className={`pin-button ${pinned ? "pin-button--on" : ""}`}
-            onClick={() => setPinned(!pinned)}
-            title={pinned ? "Desanclar" : "Fijar panel (abre el detalle al seleccionar)"}
-          >
-            {pinned ? "📌" : "📍"}
-          </button>
           <img src={hideIcon} alt="Ocultar/Mostrar" className="hide-icon" onClick={() => setCollapsed(!collapsed)} />
         </div>
       </div>
@@ -95,7 +102,6 @@ export default function ScenarioSidebar({
                 <Tab id="flights" label="Vuelos" count={vista.activeFlights.length} />
                 <Tab id="orders" label="Pedidos" count={vista.orders.enProceso.length} />
                 <Tab id="airports" label="Aeropuertos" count={visibleAirports.length} />
-                <Tab id="routes" label="Rutas" count={vista.routesNow.length} />
               </div>
 
               {tab === "flights" && (
@@ -109,7 +115,7 @@ export default function ScenarioSidebar({
                     </button>
                   </div>
                   <div className="filters-row">
-                    <input type="text" className="filter-select" placeholder="Buscar código..." value={filtros.vueloCodigo} onChange={(e) => setFiltro("vueloCodigo", e.target.value)} />
+                    <Busqueda value={filtros.vueloCodigo} onChange={(v) => setFiltro("vueloCodigo", v)} placeholder="Buscar vuelo..." />
                     <select className="filter-select" value={filtros.vueloOrigen} onChange={(e) => setFiltro("vueloOrigen", e.target.value)}>
                       <option value="">Origen</option>
                       {[...new Set(flightsToShow.map((f) => f.origin?.code).filter(Boolean))].sort().map((c) => <option key={c} value={c}>{getAirportLabel(c)}</option>)}
@@ -147,7 +153,7 @@ export default function ScenarioSidebar({
               {tab === "orders" && (
                 <>
                   <div className="filters-row">
-                    <input type="text" className="filter-select" placeholder="Buscar pedido..." value={filtros.pedidoCodigo} onChange={(e) => setFiltro("pedidoCodigo", e.target.value)} />
+                    <Busqueda value={filtros.pedidoCodigo} onChange={(v) => setFiltro("pedidoCodigo", v)} placeholder="Buscar pedido..." />
                     <select className="filter-select" value={filtros.pedidoDestino} onChange={(e) => setFiltro("pedidoDestino", e.target.value)}>
                       <option value="">Destino</option>
                       {[...new Set([...vista.orders.generados, ...escenario.noAtendidos].map((o) => o.codDestino))].sort().map((c) => <option key={c} value={c}>{getAirportLabel(c)}</option>)}
@@ -175,34 +181,31 @@ export default function ScenarioSidebar({
                           </div>
                         </div>
                       ))
-                    ) : filteredOrders.length === 0 ? vacio("No hay pedidos") : filteredOrders.map((pedido) => (
-                      <div key={pedido.codigo} className="order-card" onClick={() => onOrderClick(pedido)}>
-                        <div className="order-card-header">
-                          <span className="order-code">{pedido.codigo}</span>
-                          <span className="order-destination">{pedido.codDestino}</span>
-                        </div>
-                        <div className="order-card-body">
-                          <div className="order-row">
-                            <span className="order-label">Cliente: {pedido.codCliente}</span>
-                            <span className="order-value">{pedido.cantidadSolicitada} u.</span>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
+                    ) : filteredOrders.length === 0 ? vacio("No hay pedidos") : (
+                      <ul className="sidebar-tarjetas">
+                        {filteredOrders.slice(0, 150).map((pedido) => (
+                          <TarjetaPedido
+                            key={pedido.codigo}
+                            codigo={pedido.codigo}
+                            estado={<span className="sidebar-destino">{pedido.codDestino}</span>}
+                            subtitulo={`${pedido.cantidadSolicitada} u. · Cliente ${pedido.codCliente ?? "—"}`}
+                            generacionMs={pedido.generacionMs}
+                            procesamientoMs={pedido.procesamientoMs}
+                            ruta={rutaDePedido(pedido, escenario, nowMs)}
+                            onClick={() => onOrderClick(pedido)}
+                          />
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 </>
               )}
 
               {tab === "airports" && (
                 <div className="sidebar-section--airports">
-                  <div className="filters-row">
-                    <input type="text" className="filter-select" placeholder="Buscar código o ciudad..." value={filtros.aeropuertoTexto} onChange={(e) => setFiltro("aeropuertoTexto", e.target.value)} />
-                  </div>
-                  <div className="filters-row">
-                    <label className="airports-toggle">
-                      <input type="checkbox" checked={filtros.soloSedes} onChange={(e) => setFiltro("soloSedes", e.target.checked)} />
-                      Mostrar solo sedes
-                    </label>
+                  <div className="filters-row filters-row--busqueda">
+                    <Busqueda value={filtros.aeropuertoTexto} onChange={(v) => setFiltro("aeropuertoTexto", v)} placeholder="Buscar código o ciudad..." />
+                    <Interruptor etiqueta="Solo sedes" activo={filtros.soloSedes} onChange={(v) => setFiltro("soloSedes", v)} />
                   </div>
                   <div className="orders-list">
                     {visibleAirports.map((ap) => (
@@ -225,23 +228,6 @@ export default function ScenarioSidebar({
                 </div>
               )}
 
-              {tab === "routes" && (
-                <div className="routes-list">
-                  {vista.routesNow.length === 0 ? vacio("No hay rutas con vuelos en el aire") : vista.routesNow.map((ruta) => (
-                    <div key={ruta.codigo} className="route-card" onClick={() => onRouteClick(ruta)}>
-                      <div className="route-card-header">
-                        <span className="route-code">{ruta.codigo}</span>
-                        <span className="route-type" style={{ fontSize: "10px" }}>{ruta.tipo}</span>
-                      </div>
-                      <div className="route-card-body">
-                        <div className="route-row">
-                          <span className="route-label">{ruta.codOrigen} ➝ {ruta.codDestino}</span>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
             </>
           )}
         </div>

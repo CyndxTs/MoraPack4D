@@ -187,11 +187,11 @@ public class PedidoService {
     }
 
     // Se puede cancelar si está activo, no es una entrega en sede y ningún vuelo de su plan despegó
+    // Solo pedidos de operación activos que aún no se planificaron (una vez planificados ya tienen vuelos reservados)
     public boolean esCancelable(PedidoEntity pedido) {
         if (pedido.getTipoEscenario() != TipoEscenario.OPERACION || pedido.getEstado() != EstadoPedido.ACTIVO) return false;
         if (Boolean.TRUE.equals(pedido.getDestino().getEsSede())) return false;
-        LocalDateTime ahora = LocalDateTime.now();
-        return this.lotesVigentes(pedido).stream().noneMatch(l -> l.getRuta() != null && !l.getRuta().getFechaHoraSalida().isAfter(ahora));
+        return !Boolean.TRUE.equals(pedido.getFueAtendido());
     }
 
     // Pedidos de operación de un cliente (más recientes primero), con salida/llegada del plan vigente
@@ -201,6 +201,16 @@ public class PedidoService {
         int tamanio = (request != null && request.getTamanio() != null && request.getTamanio() > 0) ? Math.min(request.getTamanio(), 200) : 50;
         List<PedidoEntity> todos = new ArrayList<>(this.findAllByAttributes(TipoEscenario.OPERACION.toString(), codCliente, null, null, null, null, null, org.springframework.data.domain.PageRequest.of(0, 2000)));
         todos.sort(Comparator.comparing(PedidoEntity::getFechaHoraGeneracion).reversed());
+        // EN_CURSO: activos sin planificar o con algún lote que aún no llega | ENTREGADOS: el resto (historial)
+        String vista = (request != null && request.getFiltro() != null) ? request.getFiltro().trim().toUpperCase() : null;
+        if (vista != null) {
+            LocalDateTime ahora = LocalDateTime.now();
+            todos.removeIf(entity -> {
+                boolean enCurso = entity.getEstado() == EstadoPedido.ACTIVO && (!Boolean.TRUE.equals(entity.getFueAtendido())
+                        || this.lotesVigentes(entity).stream().anyMatch(l -> l.getRuta() != null && l.getRuta().getFechaHoraLlegada().isAfter(ahora)));
+                return "EN_CURSO".equals(vista) ? !enCurso : enCurso;
+            });
+        }
         List<DTO> dtos = new ArrayList<>();
         todos.stream().skip((long) pagina * tamanio).limit(tamanio).forEach(entity -> {
             PedidoDTO dto = pedidoMapper.toDTO(entity);
@@ -217,7 +227,9 @@ public class PedidoService {
             dto.setCiudadDestino(entity.getDestino().getCiudad());
             dtos.add(dto);
         });
-        return new ListResponse(true, String.format("%d", todos.size()), dtos);
+        ListResponse response = new ListResponse(true, String.format("%d", todos.size()), dtos);
+        response.setTotal((long) todos.size());
+        return response;
     }
 
     // Cancelación pedida por el propio cliente: solo sus pedidos
@@ -240,6 +252,9 @@ public class PedidoService {
         }
         if (Boolean.TRUE.equals(pedido.getDestino().getEsSede())) {
             throw new G4DException(String.format("El pedido ('%s') ya fue entregado en sede.", codigo));
+        }
+        if (Boolean.TRUE.equals(pedido.getFueAtendido())) {
+            throw new G4DException(String.format("El pedido ('%s') ya fue planificado: solo se cancelan pedidos que aún no se planifican.", codigo));
         }
         LocalDateTime ahora = LocalDateTime.now();
         SegmentacionEntity sVigente = pedido.getSegmentaciones().stream().filter(sg -> sg.getFechaHoraSustitucion() == null).findFirst().orElse(null);
@@ -320,14 +335,14 @@ public class PedidoService {
 
     // Pedidos de simulación repetidos por código: dentro del lote y contra la BD (los lotes anteriores del mismo
     // archivo ya se guardaron, así que también se detectan los repetidos entre lotes). Devuelve cuántos quitó.
-    private int quitarRepetidos(List<PedidoEntity> pedidos, TipoEscenario tipoEscenario, boolean omitirRepetidos, int linea) {
+    private int quitarRepetidos(List<PedidoEntity> pedidos, TipoEscenario tipoEscenario, boolean omitirErrores, int linea) {
         Set<String> codigos = new HashSet<>();
         List<String> repetidosEnLote = new ArrayList<>();
         pedidos.forEach(p -> { if (!codigos.add(p.getCodigo())) repetidosEnLote.add(p.getCodigo()); });
         Set<String> existentes = new HashSet<>(pedidoRepository.findCodigosExistentes(tipoEscenario.toString(), codigos));
-        if (!omitirRepetidos && (!repetidosEnLote.isEmpty() || !existentes.isEmpty())) {
+        if (!omitirErrores && (!repetidosEnLote.isEmpty() || !existentes.isEmpty())) {
             String codigo = !repetidosEnLote.isEmpty() ? repetidosEnLote.get(0) : existentes.iterator().next();
-            throw new G4DException(String.format("El pedido '%s' está repetido (cerca de la línea #%d). Activa \"Omitir repetidos\" para saltarlo.", codigo, linea));
+            throw new G4DException(String.format("El pedido '%s' está repetido (cerca de la línea #%d). Activa \"Omitir errores\" para saltar las líneas con error.", codigo, linea));
         }
         int antes = pedidos.size();
         Set<String> vistos = new HashSet<>();
@@ -374,8 +389,8 @@ public class PedidoService {
             if (!esSimulacion) {
                 throw new G4DException("Por archivo solo se cargan pedidos de simulación. Los de operación se registran uno a uno.");
             }
-            boolean omitirRepetidos = request.debeOmitirRepetidos();
-            int repetidos = 0;
+            boolean omitirErrores = request.debeOmitirErrores();
+            int repetidos = 0, lineasConError = 0;
             BufferedReader br = Files.newBufferedReader(archivo, G4DUtility.Reader.getFileCharset(archivo));
             communicationService.enviar(progressDestination, new ProgressPayload("Cargando recursos de importación", 1, 4));
             Map<String, UsuarioEntity> poolClientes = importationService.getNewLimitedPool(500);
@@ -397,68 +412,78 @@ public class PedidoService {
             while ((linea = br.readLine()) != null) {
                 linea = linea.replace("\uFEFF", "").trim();
                 if (!linea.isBlank()) {
-                    String[] partes = linea.split("-");
-                    int idx = 0;
-                    String numPed = esSimulacion ? partes[idx++] : null;
-                    int fechaStr = Integer.parseInt(partes[idx++]);
-                    int hora = Integer.parseInt(partes[idx++]);
-                    int minuto = Integer.parseInt(partes[idx++]);
-                    String codDestino = partes[idx++];
-                    int cantidad = Integer.parseInt(partes[idx++]);
-                    String codCliente = partes[idx];
-                    LocalDateTime fechaHoraGeneracionLocal = LocalDateTime.of(G4DUtility.Convertor.toDate(fechaStr), LocalTime.of(hora, minuto, 0));
-                    AeropuertoEntity destino = poolAeropuertos.get(codDestino);
-                    if (destino == null) {
-                        throw new G4DException(String.format("Destino '%s' inválido en línea #%d", codDestino, lProcesadas + 1));
-                    }
-                    LocalDateTime fechaHoraGeneracion = G4DUtility.Convertor.toUTC(fechaHoraGeneracionLocal, destino.getHusoHorario());
-                    if (!fechaHoraGeneracion.isBefore(fechaHoraInicio) && !fechaHoraGeneracion.isAfter(fechaHoraFin)) {
-                        PedidoEntity pedido = new PedidoEntity();
-                        boolean esValido = true;
-                        if (esSimulacion) {
-                            pedido.setCodClienteSimulado(codCliente);
-                        } else {
-                            UsuarioEntity cliente = poolClientes.get(codCliente);
-                            if (cliente == null && !clientesInexistentes.contains(codCliente)) {
-                                cliente = usuarioService.findClienteByCodigo(codCliente).orElse(null);
-                                if (cliente != null) poolClientes.put(codCliente, cliente);
-                                else clientesInexistentes.add(codCliente);
-                            }
-                            if (cliente != null) pedido.setCliente(cliente);
-                            else esValido = false;
+                    final int numLinea = lProcesadas + 1;
+                    try {
+                        String[] partes = linea.split("-");
+                        int idx = 0;
+                        String numPed = esSimulacion ? partes[idx++] : null;
+                        int fechaStr = Integer.parseInt(partes[idx++]);
+                        int hora = Integer.parseInt(partes[idx++]);
+                        int minuto = Integer.parseInt(partes[idx++]);
+                        String codDestino = partes[idx++];
+                        int cantidad = Integer.parseInt(partes[idx++]);
+                        String codCliente = partes[idx];
+                        LocalDateTime fechaHoraGeneracionLocal = LocalDateTime.of(G4DUtility.Convertor.toDate(fechaStr), LocalTime.of(hora, minuto, 0));
+                        AeropuertoEntity destino = poolAeropuertos.get(codDestino);
+                        if (destino == null) {
+                            throw new G4DException(String.format("Destino '%s' inválido en línea #%d", codDestino, lProcesadas + 1));
                         }
-                        if (esValido) {
-                            pedido.setDestino(destino);
-                            pedido.setCantidadSolicitada(cantidad);
-                            pedido.setFechaHoraGeneracion(fechaHoraGeneracion);
-                            pedido.setTipoEscenario(tipoEscenario);
+                        LocalDateTime fechaHoraGeneracion = G4DUtility.Convertor.toUTC(fechaHoraGeneracionLocal, destino.getHusoHorario());
+                        if (!fechaHoraGeneracion.isBefore(fechaHoraInicio) && !fechaHoraGeneracion.isAfter(fechaHoraFin)) {
+                            PedidoEntity pedido = new PedidoEntity();
+                            boolean esValido = true;
                             if (esSimulacion) {
-                                pedido.setCodigo(destino.getCodigo() + numPed);
-                                pedido.setFechaHoraProcesamiento(fechaHoraGeneracion);
+                                pedido.setCodClienteSimulado(codCliente);
                             } else {
-                                poolMaxCodigos.merge(codDestino, 1, Integer::sum);
-                                pedido.setCodigo(String.format("%s%09d", destino.getCodigo(), poolMaxCodigos.get(codDestino)));
-                                if (this.atenderInstantaneamenteSiEsSede(pedido)) {
-                                    entregasDirectas.add(pedido);
-                                    atendidosEnSede++;
+                                UsuarioEntity cliente = poolClientes.get(codCliente);
+                                if (cliente == null && !clientesInexistentes.contains(codCliente)) {
+                                    cliente = usuarioService.findClienteByCodigo(codCliente).orElse(null);
+                                    if (cliente != null) poolClientes.put(codCliente, cliente);
+                                    else clientesInexistentes.add(codCliente);
                                 }
+                                if (cliente != null) pedido.setCliente(cliente);
+                                else esValido = false;
                             }
-                            pedidos.add(pedido);
-                            importados++;
-                        } else omitidos++;
+                            if (esValido) {
+                                pedido.setDestino(destino);
+                                pedido.setCantidadSolicitada(cantidad);
+                                pedido.setFechaHoraGeneracion(fechaHoraGeneracion);
+                                pedido.setTipoEscenario(tipoEscenario);
+                                if (esSimulacion) {
+                                    pedido.setCodigo(destino.getCodigo() + numPed);
+                                    pedido.setFechaHoraProcesamiento(fechaHoraGeneracion);
+                                } else {
+                                    poolMaxCodigos.merge(codDestino, 1, Integer::sum);
+                                    pedido.setCodigo(String.format("%s%09d", destino.getCodigo(), poolMaxCodigos.get(codDestino)));
+                                    if (this.atenderInstantaneamenteSiEsSede(pedido)) {
+                                        entregasDirectas.add(pedido);
+                                        atendidosEnSede++;
+                                    }
+                                }
+                                pedidos.add(pedido);
+                                importados++;
+                            } else omitidos++;
+                        }
+                    } catch (RuntimeException e) {
+                        // "Omitir errores": la línea con error se salta; si no, se cancela la importación
+                        if (!omitirErrores) {
+                            String motivo = (e instanceof G4DException) ? e.getMessage() : String.format("La línea #%d no sigue el formato esperado.", numLinea);
+                            throw new G4DException(motivo + " Activa \"Omitir errores\" para saltar las líneas con error.");
+                        }
+                        lineasConError++;
                     }
                 }
                 lProcesadas++;
                 if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, new ProgressPayload("Leyendo archivo", lProcesadas, lTotales));
                 if (pedidos.size() >= 500 || (lProcesadas == lTotales && !pedidos.isEmpty())) {
-                    int quitados = this.quitarRepetidos(pedidos, tipoEscenario, omitirRepetidos, lProcesadas);
+                    int quitados = this.quitarRepetidos(pedidos, tipoEscenario, omitirErrores, lProcesadas);
                     repetidos += quitados;
                     importados -= quitados;
                     if (!pedidos.isEmpty()) this.guardarLote(pedidos, entregasDirectas, progressDestination);
                 }
             }
             if (!pedidos.isEmpty()) {
-                int quitados = this.quitarRepetidos(pedidos, tipoEscenario, omitirRepetidos, lProcesadas);
+                int quitados = this.quitarRepetidos(pedidos, tipoEscenario, omitirErrores, lProcesadas);
                 repetidos += quitados;
                 importados -= quitados;
                 if (!pedidos.isEmpty()) this.guardarLote(pedidos, entregasDirectas, progressDestination);
@@ -472,7 +497,8 @@ public class PedidoService {
             br.close();
             String detalle = String.format("Se importaron %d pedidos.", importados)
                     + ((omitidos > 0) ? String.format(" Se omitieron %d porque su cliente no existe.", omitidos) : "")
-                    + ((repetidos > 0) ? String.format(" Se omitieron %d repetidos.", repetidos) : "");
+                    + ((repetidos > 0) ? String.format(" Se omitieron %d repetidos.", repetidos) : "")
+                    + ((lineasConError > 0) ? String.format(" Se omitieron %d líneas con error.", lineasConError) : "");
             communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.DETENIDO, EstadoFinalizacion.EXITOSO, detalle));
             return importados;
         } catch (ArrayIndexOutOfBoundsException | NoSuchElementException | NumberFormatException e) {
@@ -482,5 +508,9 @@ public class PedidoService {
         } catch (G4DException e) {
             throw e;
         }
+    }
+
+    public long contarEnCursoDeCliente(Integer idCliente) {
+        return pedidoRepository.contarEnCursoDeCliente(idCliente, LocalDateTime.now());
     }
 }

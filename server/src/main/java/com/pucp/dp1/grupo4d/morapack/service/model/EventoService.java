@@ -60,11 +60,11 @@ public class EventoService {
     }
 
     public List<EventoEntity> findAll() {
-        return eventoRepository.findAll();
+        return eventoRepository.findAllByHabilitadoTrue();
     }
 
     public List<EventoEntity> findAll(Pageable pageable) {
-        return eventoRepository.findAll(pageable).getContent();
+        return eventoRepository.findAllByHabilitadoTrue(pageable).getContent();
     }
 
     public Optional<EventoEntity> findById(Integer id) {
@@ -80,17 +80,17 @@ public class EventoService {
     }
 
     public Optional<EventoEntity> findByCodigo(String codigo) {
-        return eventoRepository.findByCodigo(codigo);
+        return eventoRepository.findByCodigoAndHabilitadoTrue(codigo);
     }
 
     public boolean existsByCodigo(String codigo) {
-        return eventoRepository.findByCodigo(codigo).isPresent();
+        return eventoRepository.findByCodigoAndHabilitadoTrue(codigo).isPresent();
     }
 
     public ListResponse listar(ListRequest request) {
         Pageable pageable = G4DUtility.Convertor.toAdmissible(request.getPagina(), request.getTamanio(), Sort.Order.desc("fechaHoraInicio"), Sort.Order.desc("fechaHoraFin"));
         List<DTO> dtos = new ArrayList<>();
-        org.springframework.data.domain.Page<EventoEntity> pagina = eventoRepository.findAll(pageable);
+        org.springframework.data.domain.Page<EventoEntity> pagina = eventoRepository.findAllByHabilitadoTrue(pageable);
         pagina.getContent().forEach(entity -> dtos.add(eventoMapper.toDTO(entity)));
         ListResponse response = new ListResponse(true, String.format("Eventos listados correctamente! ('%d')", dtos.size()), dtos);
         response.setTotal(pagina.getTotalElements());
@@ -181,6 +181,7 @@ public class EventoService {
             communicationService.enviar(progressDestination, new ProgressPayload("Cargando recursos de importación", 0, 2));
             TipoEscenario tipoEscenario = G4DUtility.Convertor.toAdmissible(request.getTipoEscenario(), TipoEscenario.class);
             if (tipoEscenario == null) throw new G4DException(String.format("El tipo de escenario ('%s') es inválido.", request.getTipoEscenario()));
+            if (tipoEscenario != TipoEscenario.SIMULACION) throw new G4DException("Por archivo solo se cargan eventos de simulación. Los de operación se registran uno a uno.");
             Integer mes = request.getMes();
             Integer anio = (request.getAnio() != null) ? request.getAnio() : LocalDate.now().getYear();
             if (mes == null || mes < 1 || mes > 12) throw new G4DException(String.format("El mes ('%s') de los eventos es inválido.", mes));
@@ -191,39 +192,49 @@ public class EventoService {
             int lTotales = (int) G4DUtility.Reader.getLineCount(archivo);
             communicationService.enviar(progressDestination, new ProgressPayload("Cargando recursos de importación", 2, 2));
             List<EventoEntity> eventos = new ArrayList<>();
+            int lineasConError = 0;
             String linea;
             communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.INICIADO));
             if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, new ProgressPayload("Leyendo archivo", lProcesadas, lTotales));
             while ((linea = br.readLine()) != null) {
                 linea = linea.replace("﻿", "").trim();
                 if (!linea.isBlank()) {
-                    String[] partes = linea.split("-");
                     final int numLinea = lProcesadas + 1;
-                    int dia = Integer.parseInt(partes[0].trim());
-                    String codOrigen = partes[1].trim(), codDestino = partes[2].trim();
-                    LocalTime salidaLocal = G4DUtility.Convertor.toTime(partes[3].trim());
-                    LocalTime llegadaLocal = G4DUtility.Convertor.toTime(partes[4].trim());
-                    TipoEvento tipo = G4DUtility.Convertor.toAdmissible(partes[5], TipoEvento.class);
-                    if (tipo == null) throw new G4DException(String.format("Tipo de evento '%s' inválido en línea #%d", partes[5], lProcesadas + 1));
-                    PlanEntity muestra = poolPlanes.values().stream().filter(p -> p.getOrigen().getCodigo().equals(codOrigen) && p.getDestino().getCodigo().equals(codDestino)).findFirst()
-                            .orElseThrow(() -> new G4DException(String.format("No existe ningún plan '%s' -> '%s' (línea #%d)", codOrigen, codDestino, numLinea)));
-                    AeropuertoEntity origen = muestra.getOrigen(), destino = muestra.getDestino();
-                    LocalTime salidaUTC = G4DUtility.Convertor.toUTC(salidaLocal, origen.getHusoHorario());
-                    LocalTime llegadaUTC = G4DUtility.Convertor.toUTC(llegadaLocal, destino.getHusoHorario());
-                    PlanEntity plan = poolPlanes.get(clavePlan(codOrigen, codDestino, salidaUTC, llegadaUTC));
-                    if (plan == null) throw new G4DException(String.format("No existe el plan '%s' -> '%s' %s-%s en línea #%d", codOrigen, codDestino, partes[3], partes[4], lProcesadas + 1));
-                    LocalDate fechaLocal = LocalDate.of(anio, mes, dia);
-                    LocalDateTime inicio = G4DUtility.Convertor.toUTC(LocalDateTime.of(fechaLocal, salidaLocal), origen.getHusoHorario());
-                    LocalDateTime[] rango = G4DUtility.Convertor.toDateTimeRange(plan.getHoraSalida(), plan.getHoraLlegada(), inicio);
-                    EventoEntity evento = new EventoEntity();
-                    evento.setCodigo(G4DUtility.Generator.getUniqueString("EVE"));
-                    evento.setTipo(tipo);
-                    evento.setTipoEscenario(tipoEscenario);
-                    evento.setPlan(plan);
-                    evento.setFechaHoraInicio(rango[0]);
-                    evento.setFechaHoraFin(rango[1]);
-                    this.completarSegunTipo(evento, plan, fechaLocal, Arrays.copyOfRange(partes, 6, partes.length));
-                    eventos.add(evento);
+                    try {
+                        String[] partes = linea.split("-");
+                        int dia = Integer.parseInt(partes[0].trim());
+                        String codOrigen = partes[1].trim(), codDestino = partes[2].trim();
+                        LocalTime salidaLocal = G4DUtility.Convertor.toTime(partes[3].trim());
+                        LocalTime llegadaLocal = G4DUtility.Convertor.toTime(partes[4].trim());
+                        TipoEvento tipo = G4DUtility.Convertor.toAdmissible(partes[5], TipoEvento.class);
+                        if (tipo == null) throw new G4DException(String.format("Tipo de evento '%s' inválido en línea #%d", partes[5], lProcesadas + 1));
+                        PlanEntity muestra = poolPlanes.values().stream().filter(p -> p.getOrigen().getCodigo().equals(codOrigen) && p.getDestino().getCodigo().equals(codDestino)).findFirst()
+                                .orElseThrow(() -> new G4DException(String.format("No existe ningún plan '%s' -> '%s' (línea #%d)", codOrigen, codDestino, numLinea)));
+                        AeropuertoEntity origen = muestra.getOrigen(), destino = muestra.getDestino();
+                        LocalTime salidaUTC = G4DUtility.Convertor.toUTC(salidaLocal, origen.getHusoHorario());
+                        LocalTime llegadaUTC = G4DUtility.Convertor.toUTC(llegadaLocal, destino.getHusoHorario());
+                        PlanEntity plan = poolPlanes.get(clavePlan(codOrigen, codDestino, salidaUTC, llegadaUTC));
+                        if (plan == null) throw new G4DException(String.format("No existe el plan '%s' -> '%s' %s-%s en línea #%d", codOrigen, codDestino, partes[3], partes[4], lProcesadas + 1));
+                        LocalDate fechaLocal = LocalDate.of(anio, mes, dia);
+                        LocalDateTime inicio = G4DUtility.Convertor.toUTC(LocalDateTime.of(fechaLocal, salidaLocal), origen.getHusoHorario());
+                        LocalDateTime[] rango = G4DUtility.Convertor.toDateTimeRange(plan.getHoraSalida(), plan.getHoraLlegada(), inicio);
+                        EventoEntity evento = new EventoEntity();
+                        evento.setCodigo(G4DUtility.Generator.getUniqueString("EVE"));
+                        evento.setTipo(tipo);
+                        evento.setTipoEscenario(tipoEscenario);
+                        evento.setPlan(plan);
+                        evento.setFechaHoraInicio(rango[0]);
+                        evento.setFechaHoraFin(rango[1]);
+                        this.completarSegunTipo(evento, plan, fechaLocal, Arrays.copyOfRange(partes, 6, partes.length));
+                        eventos.add(evento);
+                    } catch (RuntimeException e) {
+                        // "Omitir errores": la línea con error se salta; si no, se cancela la importación
+                        if (!request.debeOmitirErrores()) {
+                            String motivo = (e instanceof G4DException) ? e.getMessage() : String.format("La línea #%d no sigue el formato esperado.", numLinea);
+                            throw new G4DException(motivo + " Activa \"Omitir errores\" para saltar las líneas con error.");
+                        }
+                        lineasConError++;
+                    }
                 }
                 lProcesadas++;
                 if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, new ProgressPayload("Leyendo archivo", lProcesadas, lTotales));
@@ -231,7 +242,8 @@ public class EventoService {
             br.close();
             importationService.batchSave(eventos, progressDestination, "eventos");
             System.out.printf("[<] EVENTOS IMPORTADOS! ('%d')%n", eventos.size());
-            communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.DETENIDO, EstadoFinalizacion.EXITOSO));
+            String detalle = String.format("Se importaron %d eventos.", eventos.size()) + ((lineasConError > 0) ? String.format(" Se omitieron %d líneas con error.", lineasConError) : "");
+            communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.DETENIDO, EstadoFinalizacion.EXITOSO, detalle));
         } catch (G4DException e) {
             throw e;
         } catch (IOException e) {
@@ -240,5 +252,30 @@ public class EventoService {
             // Índices, números, horas o fechas inválidas (p. ej. día 31 en un mes de 30)
             throw new G4DException(String.format("El archivo '%s' no sigue el formato esperado (línea #%d).", archivo.getFileName(), lProcesadas + 1));
         }
+    }
+
+    public ListResponse buscar(com.pucp.dp1.grupo4d.morapack.model.dto.request.BusquedaRequest request) {
+        int pagina = (request.getPagina() != null && request.getPagina() >= 0) ? request.getPagina() : 0;
+        int tamanio = (request.getTamanio() != null && request.getTamanio() > 0) ? Math.min(request.getTamanio(), 200) : 30;
+        String texto = G4DUtility.Convertor.toAdmissible(request.getTexto());
+        String escenario = G4DUtility.Convertor.toAdmissible(request.getFiltro());
+        org.springframework.data.domain.Page<EventoEntity> resultado = eventoRepository.buscar(texto != null ? texto.toUpperCase() : null, escenario, org.springframework.data.domain.PageRequest.of(pagina, tamanio));
+        List<DTO> dtos = new ArrayList<>();
+        resultado.getContent().forEach(e -> dtos.add(eventoMapper.toDTO(e)));
+        ListResponse response = new ListResponse(true, "Eventos encontrados", dtos);
+        response.setTotal(resultado.getTotalElements());
+        return response;
+    }
+
+    // Deshabilitar: solo si el vuelo afectado todavía no despegó (después ya no tiene sentido)
+    @Transactional
+    public com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse deshabilitar(String codigo) {
+        EventoEntity evento = this.findByCodigo(codigo == null ? "" : codigo.trim()).orElseThrow(() -> new G4DException(String.format("El evento ('%s') no existe.", codigo)));
+        if (!evento.getFechaHoraInicio().isAfter(java.time.LocalDateTime.now())) {
+            throw new G4DException(String.format("El vuelo del evento %s ya despegó: no se puede deshabilitar.", evento.getCodigo()));
+        }
+        evento.setHabilitado(false);
+        this.save(evento);
+        return new com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse(true, String.format("Evento %s deshabilitado.", evento.getCodigo()));
     }
 }

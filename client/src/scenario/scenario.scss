@@ -1179,3 +1179,38 @@ select.filter-select {
 
 /* Texto del mapa con el color del tema (Leaflet usa #333 por defecto) */
 .scenario-root .leaflet-container { color: var(--tinta); font-family: var(--fuente); }
+
+/* --- Panel lateral: búsqueda con X, tarjetas como las del cliente --- */
+.filters-row { flex-wrap: wrap; }
+.sidebar-busqueda {
+  position: relative; flex: 1 1 140px; min-width: 0; display: flex; align-items: center;
+  input {
+    width: 100%; height: 32px; padding: 0 28px 0 12px; border-radius: 99px; border: 1px solid var(--trazo);
+    background: var(--marino); color: var(--tinta); font: inherit; font-size: 12px; outline: none;
+    transition: border-color 0.2s;
+    &:focus { border-color: var(--cielo); }
+  }
+  button {
+    position: absolute; right: 6px; width: 20px; height: 20px; border: 0; border-radius: 50%;
+    background: transparent; color: var(--tinta-3); font-size: 15px; line-height: 1; cursor: pointer;
+    &:hover { background: rgba(255, 255, 255, 0.1); color: #fff; }
+  }
+}
+.filters-row--busqueda { align-items: center; .interruptor { padding: 0; gap: 8px; flex: none; strong { font-size: 12px; font-weight: 600; } .interruptor__control { width: 38px; height: 22px; span { width: 14px; height: 14px; } &.is-activo span { transform: translateX(16px); } } } }
+.sidebar-tarjetas { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.sidebar-destino { font-size: 12px; font-weight: 700; color: var(--cielo); }
+.flight-card:hover, .order-card:hover, .airport-card:hover { transform: none; }
+
+/* --- Panel de controles: tabla de tiempos + acciones --- */
+.tabla-tiempos {
+  width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums;
+  th { padding: 5px 10px 5px 0; text-align: left; font-weight: 600; color: var(--tinta-3); white-space: nowrap; }
+  td { padding: 5px 0; text-align: right; color: var(--tinta); white-space: nowrap; }
+  tr + tr th, tr + tr td { border-top: 1px solid var(--trazo-suave); }
+  .is-cielo { color: var(--cielo); }
+  .is-tenue { color: var(--tinta-3); }
+}
+.acciones-controles {
+  display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px;
+  .boton { width: 100%; justify-content: center; height: 34px; font-size: 0.82rem; }
+}

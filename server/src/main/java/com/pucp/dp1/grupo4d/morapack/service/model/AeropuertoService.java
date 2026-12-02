@@ -76,6 +76,57 @@ public class AeropuertoService {
         return new GenericResponse(true, String.format("Sedes actualizadas: %s.", String.join(", ", limpios)));
     }
 
+    public static final int MIN_CAPACIDAD = 100, MAX_CAPACIDAD = 999;
+
+    private static void validarCapacidad(Integer capacidad, Integer linea) {
+        if (capacidad == null || capacidad < MIN_CAPACIDAD || capacidad > MAX_CAPACIDAD) {
+            throw new G4DException(String.format("La capacidad del almacén debe estar entre %d y %d%s.", MIN_CAPACIDAD, MAX_CAPACIDAD,
+                    (linea != null) ? String.format(" (línea #%d)", linea) : ""));
+        }
+    }
+
+    // Búsqueda paginada de la pantalla Aeropuertos. filtro: SEDE | DESTINO | null
+    public ListResponse buscar(com.pucp.dp1.grupo4d.morapack.model.dto.request.BusquedaRequest request) {
+        int pagina = (request.getPagina() != null && request.getPagina() >= 0) ? request.getPagina() : 0;
+        int tamanio = (request.getTamanio() != null && request.getTamanio() > 0) ? Math.min(request.getTamanio(), 200) : 30;
+        String texto = G4DUtility.Convertor.toAdmissible(request.getTexto());
+        String filtro = G4DUtility.Convertor.toAdmissible(request.getFiltro());
+        Boolean esSede = "SEDE".equalsIgnoreCase(filtro) ? Boolean.TRUE : "DESTINO".equalsIgnoreCase(filtro) ? Boolean.FALSE : null;
+        org.springframework.data.domain.Page<AeropuertoEntity> resultado = aeropuertoRepository.buscar(texto, esSede, org.springframework.data.domain.PageRequest.of(pagina, tamanio));
+        List<DTO> dtos = new ArrayList<>();
+        resultado.getContent().forEach(entity -> dtos.add(aeropuertoMapper.toDTO(entity)));
+        ListResponse response = new ListResponse(true, "Aeropuertos encontrados", dtos);
+        response.setTotal(resultado.getTotalElements());
+        return response;
+    }
+
+    public long contarHabilitadosDePais(Integer idPais) {
+        return aeropuertoRepository.countByPaisIdAndHabilitadoTrue(idPais);
+    }
+
+    // No se puede cambiar la sede ni deshabilitar un aeropuerto que la operación está usando en este momento
+    private void validarSinUsoEnOperacion(AeropuertoEntity aeropuerto, String accion) {
+        long uso = aeropuertoRepository.contarUsoEnOperacion(aeropuerto.getId(), java.time.LocalDateTime.now());
+        if (uso > 0) {
+            throw new G4DException(String.format("No se puede %s %s: la operación lo está usando ahora (vuelos en curso o paquetes en su almacén).", accion, aeropuerto.getCodigo()));
+        }
+    }
+
+    // Deshabilitar: desaparece de las vistas y de la planificación; su código queda libre
+    @Transactional
+    public GenericResponse deshabilitar(String codigo) {
+        String cod = (codigo == null) ? "" : codigo.trim().toUpperCase();
+        AeropuertoEntity aeropuerto = this.findByCodigo(cod).orElseThrow(() -> new G4DException(String.format("El aeropuerto ('%s') no existe.", cod)));
+        if (Boolean.TRUE.equals(aeropuerto.getEsSede()) && this.findAllByEsSede(true).size() <= 1) {
+            throw new G4DException("Es la única sede: marca otra sede antes de deshabilitarlo.");
+        }
+        validarSinUsoEnOperacion(aeropuerto, "deshabilitar");
+        aeropuerto.setHabilitado(false);
+        aeropuerto.setEsSede(false);
+        this.save(aeropuerto);
+        return new GenericResponse(true, String.format("Aeropuerto %s deshabilitado.", cod));
+    }
+
     // Marca o desmarca un solo aeropuerto como sede (diff). Debe quedar al menos una sede.
     @Transactional
     public GenericResponse cambiarSede(String codigo, boolean esSede) {
@@ -85,17 +136,18 @@ public class AeropuertoService {
             return new GenericResponse(true, esSede ? String.format("%s ya era sede.", cod) : String.format("%s ya no era sede.", cod));
         }
         if (!esSede && this.findAllByEsSede(true).size() <= 1) throw new G4DException("Debe haber al menos una sede.");
+        validarSinUsoEnOperacion(aeropuerto, esSede ? "hacer sede a" : "quitar la sede de");
         aeropuerto.setEsSede(esSede);
         this.save(aeropuerto);
         return new GenericResponse(true, esSede ? String.format("%s ahora es sede.", cod) : String.format("%s dejó de ser sede.", cod));
     }
 
     public List<AeropuertoEntity> findAll() {
-        return aeropuertoRepository.findAll();
+        return aeropuertoRepository.findAllByHabilitadoTrue();
     }
 
     public List<AeropuertoEntity> findAll(Pageable pageable) {
-        return aeropuertoRepository.findAll(pageable).getContent();
+        return aeropuertoRepository.findAllByHabilitadoTrue(pageable).getContent();
     }
 
     public List<AeropuertoEntity> findAllByAttributes(String codigo, String alias, String continente, String pais, String ciudad, Boolean esSede, Pageable pageable) {
@@ -103,7 +155,7 @@ public class AeropuertoService {
     }
 
     public List<AeropuertoEntity> findAllByEsSede(Boolean esSede) {
-        return aeropuertoRepository.findAllByEsSede(esSede);
+        return aeropuertoRepository.findAllByEsSedeAndHabilitadoTrue(esSede);
     }
 
     public Optional<AeropuertoEntity> findById(Integer id) {
@@ -119,19 +171,19 @@ public class AeropuertoService {
     }
 
     public Optional<AeropuertoEntity> findByCodigo(String codigo) {
-        return aeropuertoRepository.findByCodigo(codigo);
+        return aeropuertoRepository.findByCodigoAndHabilitadoTrue(codigo);
     }
 
     public boolean existsByCodigo(String codigo) {
-        return aeropuertoRepository.findByCodigo(codigo).isPresent();
+        return aeropuertoRepository.findByCodigoAndHabilitadoTrue(codigo).isPresent();
     }
 
     public Optional<AeropuertoEntity> findByAlias(String alias) {
-        return aeropuertoRepository.findByAlias(alias);
+        return aeropuertoRepository.findByAliasAndHabilitadoTrue(alias);
     }
 
     public boolean existsByAlias(String alias) {
-        return aeropuertoRepository.findByAlias(alias).isPresent();
+        return aeropuertoRepository.findByAliasAndHabilitadoTrue(alias).isPresent();
     }
 
     public ListResponse listar(ListRequest request) {
@@ -172,6 +224,7 @@ public class AeropuertoService {
             aeropuerto.setCiudad(dto.getCiudad());
             aeropuerto.setPais(paisService.obtenerExistente(dto.getPais(), null));
             aeropuerto.setAlias(dto.getAlias());
+            validarCapacidad(dto.getCapacidad(), null);
             aeropuerto.setCapacidad(dto.getCapacidad());
             aeropuerto.setEsSede(dto.getEsSede() != null ? dto.getEsSede() : false);
             aeropuerto.setLatitudDEC(dto.getLatitud());
@@ -190,10 +243,10 @@ public class AeropuertoService {
     // Formato del profesor: encabezado de 2 líneas, luego bloques "<Continente>." seguidos de filas
     // "NN  CODIGO  CIUDAD  PAIS  ALIAS  GMT  CAPACIDAD  Latitude: ...  Longitude: ..."
     public void importar(String idTransaccion, Path archivo) {
-        this.importar(idTransaccion, archivo, true);
+        this.importar(idTransaccion, archivo, false);
     }
 
-    public void importar(String idTransaccion, Path archivo, boolean omitirRepetidos) {
+    public void importar(String idTransaccion, Path archivo, boolean omitirErrores) {
         String progressDestination = String.format("/topic/importation-%s", idTransaccion), statusDestination = String.format("/topic/importation-status-%s", idTransaccion);
         try {
             System.out.printf(">> Importando aeropuertos desde '%s'..%n", archivo.getFileName());
@@ -216,33 +269,30 @@ public class AeropuertoService {
                 linea = linea.replace("\uFEFF", "").trim();
                 if(!linea.isBlank()) {
                     if(Character.isDigit(linea.charAt(0))) {
-                        // Sede solo si la línea lo indica (palabra SEDE al final); si no, la marca el administrador
-                        boolean esSede = linea.toUpperCase().matches(".*\\sSEDE$");
-                        if(esSede) linea = linea.substring(0, linea.length() - 4).trim();
-                        String[] partes = linea.split("\\s{2,}");
-                        String codigo = partes[1].trim();
-                        boolean repetidoEnArchivo = !codigosDelArchivo.add(codigo);
-                        boolean repetido = repetidoEnArchivo || this.existsByCodigo(codigo);
-                        if(repetido && !omitirRepetidos) {
-                            throw new G4DException(repetidoEnArchivo
-                                    ? String.format("El aeropuerto '%s' está repetido en el archivo (línea #%d). Activa \"Omitir repetidos\" para saltarlo.", codigo, lProcesadas + 1)
-                                    : String.format("El aeropuerto '%s' ya existe (línea #%d). Activa \"Omitir repetidos\" para saltarlo.", codigo, lProcesadas + 1));
-                        }
-                        if(!repetido) {
+                        final int numLinea = lProcesadas + 1;
+                        try {
+                            // Sede solo si la línea lo indica (palabra SEDE al final); si no, la marca el administrador
+                            boolean esSede = linea.toUpperCase().matches(".*\\sSEDE$");
+                            String texto = esSede ? linea.substring(0, linea.length() - 4).trim() : linea;
+                            String[] partes = texto.split("\\s{2,}");
+                            String codigo = partes[1].trim();
+                            if (!codigosDelArchivo.add(codigo)) throw new G4DException(String.format("El aeropuerto '%s' está repetido en el archivo (línea #%d).", codigo, numLinea));
+                            if (this.existsByCodigo(codigo)) throw new G4DException(String.format("El aeropuerto '%s' ya existe (línea #%d).", codigo, numLinea));
                             AeropuertoEntity aeropuerto = new AeropuertoEntity();
                             aeropuerto.setCodigo(codigo);
                             aeropuerto.setCiudad(partes[2].trim());
                             String nombrePais = partes[3].trim();
-                            final int numLinea = lProcesadas + 1;
                             PaisEntity pais;
                             try {
                                 pais = paisService.obtenerExistente(nombrePais, poolPaises);
                             } catch (G4DException e) {
-                                throw new G4DException(String.format("El país '%s' del aeropuerto '%s' no está registrado (línea #%d). Importación cancelada.", nombrePais, codigo, numLinea));
+                                throw new G4DException(String.format("El país '%s' del aeropuerto '%s' no está registrado (línea #%d).", nombrePais, codigo, numLinea));
                             }
                             aeropuerto.setPais(pais);
                             aeropuerto.setAlias(partes[4].trim());
-                            aeropuerto.setCapacidad(Integer.parseInt(partes[6].trim()));
+                            int capacidad = Integer.parseInt(partes[6].trim());
+                            validarCapacidad(capacidad, numLinea);
+                            aeropuerto.setCapacidad(capacidad);
                             String latDMS = partes[7].replace("Latitude:", "").trim();
                             String lonDMS = partes[9].trim();
                             aeropuerto.setLatitudDMS(latDMS);
@@ -251,7 +301,14 @@ public class AeropuertoService {
                             aeropuerto.setLongitudDEC(G4DUtility.Calculator.getLonDEC(lonDMS));
                             aeropuerto.setEsSede(esSede);
                             aeropuertos.add(aeropuerto);
-                        } else omitidos++;
+                        } catch (RuntimeException e) {
+                            // "Omitir errores": la línea con error se salta; si no, se cancela toda la importación
+                            if (!omitirErrores) {
+                                String motivo = (e instanceof G4DException) ? e.getMessage() : String.format("La línea #%d no sigue el formato esperado.", numLinea);
+                                throw new G4DException(motivo + " Activa \"Omitir errores\" para saltar las líneas con error.");
+                            }
+                            omitidos++;
+                        }
                     } else continente = linea.split("\\.")[0].trim();
                 }
                 lProcesadas++;
@@ -262,9 +319,9 @@ public class AeropuertoService {
                 importationService.batchSave(aeropuertos, progressDestination, "aeropuertos");
                 System.out.printf("[<] AEROPUERTOS IMPORTADOS! ('%d')%n", aeropuertos.size());
             }
-            if (omitidos > 0) System.out.printf("[*] AEROPUERTOS OMITIDOS POR CODIGO REPETIDO: '%d'%n", omitidos);
+            if (omitidos > 0) System.out.printf("[*] LÍNEAS DE AEROPUERTOS OMITIDAS POR ERROR: '%d'%n", omitidos);
             br.close();
-            String detalle = (omitidos > 0) ? String.format("Se importaron %d aeropuertos. Se omitieron %d repetidos.", aeropuertos.size(), omitidos) : String.format("Se importaron %d aeropuertos.", aeropuertos.size());
+            String detalle = (omitidos > 0) ? String.format("Se importaron %d aeropuertos. Se omitieron %d líneas con error.", aeropuertos.size(), omitidos) : String.format("Se importaron %d aeropuertos.", aeropuertos.size());
             communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.DETENIDO, EstadoFinalizacion.EXITOSO, detalle));
         } catch (ArrayIndexOutOfBoundsException | NumberFormatException e) {
             throw new G4DException(String.format("El archivo '%s' no sigue el formato esperado.", archivo.getFileName()));

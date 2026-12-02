@@ -16,6 +16,9 @@ export function AuthProvider({ children }) {
   const notify = useNotify();
   const [sesion, setSesion] = useState(() => leerSesion());
   const [modal, setModal] = useState(null);
+  // La sesión expiró en esta pestaña: las rutas protegidas muestran la pantalla de bloqueo (sin sesión por
+  // recargar la página o por cerrar sesión: se va al inicio)
+  const [expirada, setExpirada] = useState(false);
   // Cierre de sesión voluntario: las rutas protegidas no deben abrir el modal mientras se sale
   const saliendoHasta = useRef(0);
   const estaSaliendo = useCallback(() => Date.now() < saliendoHasta.current, []);
@@ -37,9 +40,11 @@ export function AuthProvider({ children }) {
   }, []);
 
   // Sesión vencida o cerrada desde el server: aviso + modal de login sobre la misma página
-  useEffect(() => escuchar("sesion-expirada", (mensaje) => {
+  useEffect(() => escuchar("sesion-expirada", () => {
+    setExpirada(true);
     setModal({ vista: "login", aviso: "Tu sesión expiró. Vuelve a iniciar sesión para continuar." });
   }), [notify]);
+  useEffect(() => { if (sesion) setExpirada(false); }, [sesion]);
 
   useEffect(() => escuchar("requiere-login", () => setModal((m) => m ?? { vista: "login" })), []);
 
@@ -71,6 +76,7 @@ export function AuthProvider({ children }) {
     const actual = leerSesion();
     saliendoHasta.current = Date.now() + 1500;
     setModal(null);
+    setExpirada(false);
     borrarSesion();
     emitir("logout");
     if (actual) {
@@ -92,7 +98,8 @@ export function AuthProvider({ children }) {
     abrirAuth,
     cerrarAuth,
     estaSaliendo,
-  }), [sesion, login, logout, completarIngreso, modal, abrirAuth, cerrarAuth, estaSaliendo]);
+    expirada,
+  }), [sesion, login, logout, completarIngreso, modal, abrirAuth, cerrarAuth, estaSaliendo, expirada]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -4,6 +4,7 @@ import ScenarioMap from "./ScenarioMap";
 import { FleetOverlay, LegendOverlay } from "./MapOverlays";
 import { calcularVista, vuelosDeAeropuerto } from "./vista";
 import { mapaDeColoresDeSedes } from "./mapIcons";
+import { resaltadoDePedido, rutaDePedido } from "./rutaPedido";
 import "./scenario.scss";
 
 const FILTROS_INICIALES = {
@@ -21,10 +22,10 @@ const FILTROS_INICIALES = {
  *  - mostrarVuelos : false antes de que empiece la simulación
  *  - children : modales de la página (quedan dentro de .scenario-root para tomar sus estilos)
  */
-export default function ScenarioWorkspace({ escenario, nowMs, controles, overlays, mostrarVuelos = true, mostrarFlota = true, mostrarPanel = true, children }) {
+// resaltado: { vuelos, aeropuerto } controlado desde afuera (p. ej. el pedido elegido en "Mis envíos")
+export default function ScenarioWorkspace({ escenario, nowMs, controles, overlays, mostrarVuelos = true, mostrarFlota = true, mostrarPanel = true, resaltado = null, children }) {
   const mapRef = useRef(null);
   const [collapsed, setCollapsed] = useState(true);
-  const [pinned, setPinned] = useState(false);
   const [tab, setTab] = useState("flights");
   const [selected, setSelected] = useState(null); // { type, code }
   const [highlightedFlights, setHighlightedFlights] = useState([]);
@@ -37,7 +38,9 @@ export default function ScenarioWorkspace({ escenario, nowMs, controles, overlay
 
   // Los resaltados de vuelos que ya aterrizaron desaparecen solos
   const activos = useMemo(() => new Set(vista.activeFlights.map((f) => f.code)), [vista.activeFlights]);
-  const resaltadosVigentes = useMemo(() => highlightedFlights.filter((c) => activos.has(c)), [highlightedFlights, activos]);
+  const vuelosResaltados = resaltado?.vuelos ?? highlightedFlights;
+  const resaltadosVigentes = useMemo(() => vuelosResaltados.filter((c) => activos.has(c)), [vuelosResaltados, activos]);
+  const aeropuertoResaltado = resaltado ? resaltado.aeropuerto ?? null : highlightedAirportCode;
 
   const setFiltro = useCallback((k, v) => setFiltros((f) => ({ ...f, [k]: v })), []);
 
@@ -69,15 +72,10 @@ export default function ScenarioWorkspace({ escenario, nowMs, controles, overlay
     setSelected({ type, code });
   };
 
-  // Desde el panel: resalta en el mapa; abre el detalle solo si el panel está fijado
+  // Desde el panel: resalta en el mapa y abre su detalle en el mismo panel (no se cierra)
   const seleccionarEnPanel = (type, code) => {
-    if (pinned) {
-      setCollapsed(false);
-      setSelected({ type, code });
-    } else {
-      setCollapsed(true);
-      setSelected(null);
-    }
+    setCollapsed(false);
+    setSelected({ type, code });
   };
 
   const vuelosDePedido = (pedido) => [...new Set(pedido.segmentaciones.flatMap((s) => s.lotes.flatMap((l) => l.vuelos || [])))];
@@ -113,8 +111,10 @@ export default function ScenarioWorkspace({ escenario, nowMs, controles, overlay
     },
     orderFromPanel: (pedido) => {
       seleccionarEnPanel("order", pedido.codigo);
-      setHighlightedAirportCode(null);
-      setHighlightedFlights(vuelosDePedido(pedido));
+      // Sus vuelos y la escala donde espera; entregado: el destino
+      const r = resaltadoDePedido(rutaDePedido(pedido, escenario, nowMs), pedido.codDestino);
+      setHighlightedFlights(r.vuelos.length ? r.vuelos : vuelosDePedido(pedido));
+      setHighlightedAirportCode(r.aeropuerto);
     },
     routeFromPanel: (ruta) => {
       seleccionarEnPanel("route", ruta.codigo);
@@ -150,7 +150,6 @@ export default function ScenarioWorkspace({ escenario, nowMs, controles, overlay
       {mostrarPanel && (
       <ScenarioSidebar
         collapsed={collapsed} setCollapsed={setCollapsed}
-        pinned={pinned} setPinned={setPinned}
         tab={tab} setTab={setTab}
         nowMs={nowMs} escenario={escenario} vista={vista}
         selected={selected} onClearSelection={limpiar} seleccionDetalle={seleccionDetalle}
@@ -175,7 +174,7 @@ export default function ScenarioWorkspace({ escenario, nowMs, controles, overlay
               mostrarVuelos={mostrarVuelos}
               hubColorMap={hubColorMap}
               highlightedFlights={resaltadosVigentes}
-              highlightedAirportCode={highlightedAirportCode}
+              highlightedAirportCode={aeropuertoResaltado}
               openTooltip={openTooltip}
               setOpenTooltip={setOpenTooltip}
               vuelosDeAeropuerto={vuelosDe}

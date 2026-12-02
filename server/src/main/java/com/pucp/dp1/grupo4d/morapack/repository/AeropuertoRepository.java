@@ -19,9 +19,61 @@ import java.util.Optional;
 
 @Repository
 public interface AeropuertoRepository extends JpaRepository<AeropuertoEntity, Integer> {
-    Optional<AeropuertoEntity> findByCodigo(String codigo);
-    Optional<AeropuertoEntity> findByAlias(String alias);
-    List<AeropuertoEntity> findAllByEsSede(Boolean esSede);
+    // Solo habilitados (los deshabilitados desaparecen de las vistas y de la planificación)
+    Optional<AeropuertoEntity> findByCodigoAndHabilitadoTrue(String codigo);
+    Optional<AeropuertoEntity> findByAliasAndHabilitadoTrue(String alias);
+    List<AeropuertoEntity> findAllByEsSedeAndHabilitadoTrue(Boolean esSede);
+    List<AeropuertoEntity> findAllByHabilitadoTrue();
+    Page<AeropuertoEntity> findAllByHabilitadoTrue(Pageable pageable);
+    long countByPaisIdAndHabilitadoTrue(Integer idPais);
+
+    // Búsqueda paginada (texto en código, ciudad, país o continente) + filtro sede/destino
+    @Query(
+        value = """
+        SELECT a.*
+        FROM AEROPUERTO a
+        INNER JOIN PAIS p ON p.id = a.id_pais
+        INNER JOIN CONTINENTE c ON c.id = p.id_continente
+        WHERE a.habilitado = 1
+          AND (:texto IS NULL OR LOWER(a.codigo) LIKE LOWER(CONCAT('%', :texto, '%')) OR LOWER(a.ciudad) LIKE LOWER(CONCAT('%', :texto, '%'))
+               OR LOWER(p.nombre) LIKE LOWER(CONCAT('%', :texto, '%')) OR LOWER(c.nombre) LIKE LOWER(CONCAT('%', :texto, '%')))
+          AND (:esSede IS NULL OR a.es_sede = :esSede)
+        ORDER BY a.es_sede DESC, a.codigo ASC
+        """,
+        countQuery = """
+        SELECT COUNT(*)
+        FROM AEROPUERTO a
+        INNER JOIN PAIS p ON p.id = a.id_pais
+        INNER JOIN CONTINENTE c ON c.id = p.id_continente
+        WHERE a.habilitado = 1
+          AND (:texto IS NULL OR LOWER(a.codigo) LIKE LOWER(CONCAT('%', :texto, '%')) OR LOWER(a.ciudad) LIKE LOWER(CONCAT('%', :texto, '%'))
+               OR LOWER(p.nombre) LIKE LOWER(CONCAT('%', :texto, '%')) OR LOWER(c.nombre) LIKE LOWER(CONCAT('%', :texto, '%')))
+          AND (:esSede IS NULL OR a.es_sede = :esSede)
+        """,
+        nativeQuery = true
+    )
+    Page<AeropuertoEntity> buscar(@Param("texto") String texto, @Param("esSede") Boolean esSede, Pageable pageable);
+
+    // ¿Está en uso por la operación ahora? Lotes vigentes en vuelos en curso desde/hacia él, o registros vigentes
+    // que lo ocupan en este momento
+    @Query(
+        value = """
+        SELECT
+          (SELECT COUNT(*) FROM VUELO v
+             INNER JOIN `PLAN` pl ON pl.id = v.id_plan
+             INNER JOIN RUTA_POR_VUELO rv ON rv.id_vuelo = v.id
+             INNER JOIN LOTE l ON l.id_ruta = rv.id_ruta
+             INNER JOIN SEGMENTACION s ON s.id = l.id_segmentacion AND s.fh_sustitucion IS NULL
+             INNER JOIN PEDIDO pe ON pe.id = s.id_pedido AND pe.estado = 'ACTIVO' AND pe.tipo_escenario = 'OPERACION'
+           WHERE (pl.id_aeropuerto_origen = :idAeropuerto OR pl.id_aeropuerto_destino = :idAeropuerto)
+             AND v.fh_salida <= :ahora AND v.fh_llegada > :ahora)
+        + (SELECT COUNT(*) FROM REGISTRO r
+           WHERE r.id_aeropuerto = :idAeropuerto AND r.sigue_vigente = 1
+             AND r.fh_ingreso <= :ahora AND r.fh_egreso > :ahora)
+        """,
+        nativeQuery = true
+    )
+    long contarUsoEnOperacion(@Param("idAeropuerto") Integer idAeropuerto, @Param("ahora") java.time.LocalDateTime ahora);
 
     @Modifying
     @Query(
@@ -52,7 +104,8 @@ public interface AeropuertoRepository extends JpaRepository<AeropuertoEntity, In
         FROM AEROPUERTO a
         INNER JOIN PAIS p ON p.id = a.id_pais
         INNER JOIN CONTINENTE c ON c.id = p.id_continente
-        WHERE (:codigo IS NULL OR LOWER(a.codigo) LIKE LOWER(CONCAT('%', :codigo, '%')))
+        WHERE a.habilitado = 1
+          AND (:codigo IS NULL OR LOWER(a.codigo) LIKE LOWER(CONCAT('%', :codigo, '%')))
           AND (:alias IS NULL OR LOWER(a.alias) LIKE LOWER(CONCAT('%', :alias, '%')))
           AND (:continente IS NULL OR LOWER(c.nombre) LIKE LOWER(CONCAT('%', :continente, '%')))
           AND (:pais IS NULL OR LOWER(p.nombre) LIKE LOWER(CONCAT('%', :pais, '%')))
@@ -64,7 +117,8 @@ public interface AeropuertoRepository extends JpaRepository<AeropuertoEntity, In
         FROM AEROPUERTO a
         INNER JOIN PAIS p ON p.id = a.id_pais
         INNER JOIN CONTINENTE c ON c.id = p.id_continente
-        WHERE (:codigo IS NULL OR LOWER(a.codigo) LIKE LOWER(CONCAT('%', :codigo, '%')))
+        WHERE a.habilitado = 1
+          AND (:codigo IS NULL OR LOWER(a.codigo) LIKE LOWER(CONCAT('%', :codigo, '%')))
           AND (:alias IS NULL OR LOWER(a.alias) LIKE LOWER(CONCAT('%', :alias, '%')))
           AND (:continente IS NULL OR LOWER(c.nombre) LIKE LOWER(CONCAT('%', :continente, '%')))
           AND (:pais IS NULL OR LOWER(p.nombre) LIKE LOWER(CONCAT('%', :pais, '%')))

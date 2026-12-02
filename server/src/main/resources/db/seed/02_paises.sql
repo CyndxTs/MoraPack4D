@@ -5,10 +5,15 @@
 --  - Para agregar un país nuevo después: importación unitaria PAIS.
 -- =====================================================================================
 
+-- América se divide en Norte, Central (con el Caribe) y Sur
 INSERT INTO `CONTINENTE` (`nombre`) VALUES
+  ('America del Norte'),
+  ('America Central'),
   ('America del Sur'),
   ('Europa'),
-  ('Asia');
+  ('Asia'),
+  ('Africa'),
+  ('Oceania');
 
 -- America del Sur
 INSERT INTO `PAIS` (`nombre`, `huso_horario`, `id_continente`)

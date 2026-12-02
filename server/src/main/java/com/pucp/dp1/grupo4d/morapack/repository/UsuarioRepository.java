@@ -33,7 +33,8 @@ public interface UsuarioRepository extends JpaRepository<UsuarioEntity, Integer>
         SELECT u.*
         FROM USUARIO u
         INNER JOIN PAIS p ON p.id = u.id_pais
-        WHERE (:rol IS NULL OR u.rol = :rol)
+        WHERE u.estado <> 'DISABLED'
+          AND (:rol IS NULL OR u.rol = :rol)
           AND (:codigo IS NULL OR u.codigo LIKE CONCAT(:codigo, '%'))
           AND (:nombres IS NULL OR LOWER(u.nombres) LIKE LOWER(CONCAT('%', :nombres, '%')))
           AND (:apellidos IS NULL OR LOWER(u.apellidos) LIKE LOWER(CONCAT('%', :apellidos, '%')))
@@ -45,7 +46,8 @@ public interface UsuarioRepository extends JpaRepository<UsuarioEntity, Integer>
         SELECT COUNT(*)
         FROM USUARIO u
         INNER JOIN PAIS p ON p.id = u.id_pais
-        WHERE (:rol IS NULL OR u.rol = :rol)
+        WHERE u.estado <> 'DISABLED'
+          AND (:rol IS NULL OR u.rol = :rol)
           AND (:codigo IS NULL OR u.codigo LIKE CONCAT(:codigo, '%'))
           AND (:nombres IS NULL OR LOWER(u.nombres) LIKE LOWER(CONCAT('%', :nombres, '%')))
           AND (:apellidos IS NULL OR LOWER(u.apellidos) LIKE LOWER(CONCAT('%', :apellidos, '%')))

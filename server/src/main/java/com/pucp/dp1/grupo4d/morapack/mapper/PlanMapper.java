@@ -64,6 +64,7 @@ public class PlanMapper {
         List<EventoDTO> eventosDTO = new ArrayList<>();
         List<EventoEntity> eventosEntity = entity.getEventos();
         for (EventoEntity eventoEntity : eventosEntity) {
+            if (Boolean.FALSE.equals(eventoEntity.getHabilitado())) continue;
             EventoDTO eventoDTO = eventoMapper.toDTO(eventoEntity);
             eventosDTO.add(eventoDTO);
         }

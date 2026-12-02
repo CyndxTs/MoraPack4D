@@ -11,15 +11,21 @@ INSERT INTO `PARAMETROS` (
   `prob_replanificacion`,
   `d_min`, `i_max`, `ele_min`, `ele_max`, `k_min`, `k_max`, `n_max`, `t_max`,
   `f_ua`, `f_ut`, `f_de`, `f_do`, `f_lj`,
-  `replanificacion_automatica`, `minutos_espera_replanificacion`, `replanificar_al_registrar_evento`,
-  `segundos_umbral_replanificacion`, `purga_automatica`, `verificar_salud`
+  `replanificacion_automatica`, `replanificar_al_registrar_pedido`, `replanificar_al_registrar_evento`,
+  `minutos_espera_replanificacion`, `minutos_umbral_replanificacion`,
+  `purga_automatica`, `minutos_espera_purga`, `verificar_salud`,
+  `max_simulaciones_usuario`, `max_importaciones_usuario`, `max_exportaciones_usuario`,
+  `precio_producto`, `max_pedidos_en_curso_cliente`
 ) VALUES (
   1,
   2, 3,
   2.0, 12.0, 1.0,
   0.350,
-  0.005, 3, 1, 2, 3, 5, 6, 7,
+  0.015, 2, 1, 3, 3, 5, 5, 15,
   1.015, 5000.0, 2000.0, 3000.0, 0.0085,
-  FALSE, 15, FALSE,
-  180, TRUE, TRUE
+  FALSE, FALSE, FALSE,
+  15, 5,
+  TRUE, 60, TRUE,
+  3, 5, 5,
+  69.67, 10
 );

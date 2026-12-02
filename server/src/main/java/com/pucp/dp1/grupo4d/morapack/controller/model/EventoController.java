@@ -33,4 +33,14 @@ public class EventoController {
         ListResponse response = eventoService.listar(request);
         return ResponseEntity.ok(response);
     }
+
+    @PostMapping("/buscar")
+    public ResponseEntity<ListResponse> buscar(@RequestBody com.pucp.dp1.grupo4d.morapack.model.dto.request.BusquedaRequest request) {
+        return ResponseEntity.ok(eventoService.buscar(request));
+    }
+
+    @PostMapping("/deshabilitar")
+    public ResponseEntity<com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse> deshabilitar(@RequestBody com.pucp.dp1.grupo4d.morapack.model.dto.request.UserCodeRequest request) {
+        return ResponseEntity.ok(eventoService.deshabilitar(request.getCodigo()));
+    }
 }

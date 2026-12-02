@@ -37,12 +37,33 @@ public class GestionUsuarioService {
     private final PaisService paisService;
     private final SesionService sesionService;
     private final UsuarioMapper usuarioMapper;
+    private final com.pucp.dp1.grupo4d.morapack.service.model.PedidoService pedidoService;
+    private final org.springframework.beans.factory.ObjectProvider<G4DService> g4dService;
 
-    public GestionUsuarioService(UsuarioService usuarioService, PaisService paisService, SesionService sesionService, UsuarioMapper usuarioMapper) {
+    public GestionUsuarioService(UsuarioService usuarioService, PaisService paisService, SesionService sesionService, UsuarioMapper usuarioMapper,
+                                 com.pucp.dp1.grupo4d.morapack.service.model.PedidoService pedidoService, org.springframework.beans.factory.ObjectProvider<G4DService> g4dService) {
         this.usuarioService = usuarioService;
         this.paisService = paisService;
         this.sesionService = sesionService;
         this.usuarioMapper = usuarioMapper;
+        this.pedidoService = pedidoService;
+        this.g4dService = g4dService;
+    }
+
+    // Reglas: nadie con tareas en proceso (importaciones, simulaciones, reportes) se deshabilita ni cambia de rol;
+    // un cliente con pedidos en curso tampoco (dejaría de ser dueño de pedidos que aún viajan)
+    private void validarSinTareas(UsuarioEntity usuario, String accion) {
+        if (g4dService.getObject().tieneTareasEnCurso(usuario.getCodigo())) {
+            throw new G4DException(String.format("No se puede %s '%s': tiene tareas en proceso. Espera a que terminen.", accion, usuario.getCodigo()));
+        }
+    }
+
+    private void validarSinPedidosEnCurso(UsuarioEntity usuario, String accion) {
+        if (usuario.getRol() != TipoUsuario.CLIENTE) return;
+        long enCurso = pedidoService.contarEnCursoDeCliente(usuario.getId());
+        if (enCurso > 0) {
+            throw new G4DException(String.format("No se puede %s '%s': tiene %d pedido(s) en curso.", accion, usuario.getCodigo(), enCurso));
+        }
     }
 
     private UsuarioEntity buscar(String codigo) {
@@ -77,6 +98,8 @@ public class GestionUsuarioService {
     public AuthenticationResponse cambiarRol(RoleChangeRequest request) {
         UsuarioEntity usuario = this.buscar(request.getCodigo());
         noSobreSiMismo(usuario, "cambiar el rol de");
+        validarSinTareas(usuario, "cambiar el rol de");
+        if (rol(request.getRol()) != usuario.getRol()) validarSinPedidosEnCurso(usuario, "cambiar el rol de");
         String anterior = usuario.getCodigo();
         UsuarioEntity actualizado = usuarioService.cambiarRol(usuario.getId(), rol(request.getRol()), sesionService::invalidarTokens);
         return new AuthenticationResponse(true, String.format("Rol actualizado: '%s' ahora es '%s' (%s).", anterior, actualizado.getCodigo(), actualizado.getRol()), usuarioMapper.toDTO(actualizado));
@@ -89,6 +112,8 @@ public class GestionUsuarioService {
         boolean deshabilitar = EstadoUsuario.DISABLED.toString().equalsIgnoreCase(String.valueOf(request.getEstado()).trim());
         if (deshabilitar) {
             noSobreSiMismo(usuario, "deshabilitar");
+            validarSinTareas(usuario, "deshabilitar");
+            validarSinPedidosEnCurso(usuario, "deshabilitar");
             usuario.setEstado(EstadoUsuario.DISABLED);
             usuarioService.save(usuario);
             sesionService.revocarTodas(usuario, null);
@@ -99,18 +124,5 @@ public class GestionUsuarioService {
             usuarioService.save(usuario);
         }
         return new AuthenticationResponse(true, String.format("Usuario '%s' habilitado.", usuario.getCodigo()), usuarioMapper.toDTO(usuario));
-    }
-
-    // Solo si no tiene pedidos (si los tiene, deshabilitarlo)
-    @Transactional
-    public GenericResponse eliminar(UserCodeRequest request) {
-        UsuarioEntity usuario = this.buscar(request.getCodigo());
-        noSobreSiMismo(usuario, "eliminar");
-        if (usuarioService.contarPedidos(usuario) > 0) {
-            throw new G4DException(String.format("El usuario '%s' tiene pedidos registrados: deshabilítalo en lugar de eliminarlo.", usuario.getCodigo()));
-        }
-        sesionService.revocarTodas(usuario, null);
-        usuarioService.delete(usuario);
-        return new GenericResponse(true, String.format("Usuario '%s' eliminado.", usuario.getCodigo()));
     }
 }

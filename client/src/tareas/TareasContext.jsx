@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { lanzarImportacionDeArchivo, seguirImportacion } from "../api/importacion";
-import { listarTareas, obtenerEstadoSimulacion, detenerSimulacion } from "../api/escenarios";
+import { listarTareas, obtenerEstadoSimulacion, detenerSimulacion, eliminarReporte, olvidarSimulacion } from "../api/escenarios";
 import { consultarSalud } from "../api/salud";
 import { invalidarPaginado } from "../paginacion/usePaginado";
 import { invalidarCatalogo } from "../paginacion/useCatalogo";
@@ -9,7 +9,7 @@ import { useAuth } from "../auth/AuthContext";
 import { ROLES } from "../auth/session";
 import { normalizarEstado, suscribir } from "../realtime/stompClient";
 import {
-  actualizarMetaGuardada, borrarTodasLasSimulaciones, estadoDeSimulacion, guardarMeta, leerMeta,
+  actualizarMetaGuardada, borrarSimulacion, borrarTodasLasSimulaciones, estadoDeSimulacion, guardarMeta, leerMeta,
   listarSimulaciones, metaDesdeServer,
 } from "../pages/trabajador/Simulacion/simulacionStorage";
 
@@ -19,8 +19,8 @@ import {
  *  - Importaciones de archivos (hasta 5 a la vez por usuario).
  *  - Simulaciones (hasta 3 abiertas por usuario): avance según el tiempo simulado; no se quitan solas.
  *  - Tareas del sistema: salud del server/BD al entrar, cargar/actualizar la operación, preparar la simulación...
- * Una tarea terminada se puede quitar con la X (sobre su check). Si terminó y aún hay otras en curso, se quita sola
- * para darles espacio. Cuando todo termina, el panel se minimiza y desaparece solo (salvo simulaciones abiertas).
+ * Reglas (PanelTareas): maximizado, las terminadas se van solas al toque; minimizado, se quedan hasta que todo
+ * termina y el panel sale con animación. Las simulaciones nunca se van solas (X al terminar o cerrar su Dashboard).
  * Las tareas son del usuario: al cerrar sesión siguen en el server y vuelven al iniciar sesión (/task-list).
  */
 const TareasContext = createContext(null);
@@ -28,15 +28,14 @@ const TareasContext = createContext(null);
 const STORAGE_IMPORTACIONES = "morapack.importaciones";
 const STORAGE_VERIFICAR_SALUD = "morapack.verificarSalud";
 export const MAX_IMPORTACIONES = 5;
-export const MAX_SIMULACIONES = 3;
+// Tope local de la UI; el límite real por usuario lo pone el admin en Parámetros y lo valida el server
+export const MAX_SIMULACIONES = 5;
 export const ETIQUETA_TIPO = { PEDIDOS: "Pedidos", PLANES: "Planes de vuelo", EVENTOS: "Eventos", AEROPUERTOS: "Aeropuertos" };
 const RECURSO_TIPO = { PEDIDOS: "pedidos", PLANES: "planes", EVENTOS: "eventos", AEROPUERTOS: "aeropuertos" };
 // Tipos que guardan todo al final (leer y guardar son etapas separadas)
 const GUARDA_AL_FINAL = new Set(["AEROPUERTOS", "EVENTOS"]);
 // Una importación en cola puede pasar un buen rato sin noticias del server
 const SILENCIO_IMPORTACION_MS = 10 * 60 * 1000;
-// Una tarea terminada se quita sola si todavía hay otras en curso
-const QUITAR_TERMINADA_MS = 2500;
 
 const leerGuardadas = () => {
   try { return JSON.parse(sessionStorage.getItem(STORAGE_IMPORTACIONES) || "[]"); } catch { return []; }
@@ -142,15 +141,8 @@ export function TareasProvider({ children }) {
   // ---------------- Tareas del sistema (salud, operación, entorno...) ----------------
   // { id, titulo, detalle, estado: cargando | ok | error | aviso, orden }
   const [sistema, setSistema] = useState({});
-  const timersSistema = useRef(new Map());
-
-  const limpiarTimers = (id) => {
-    (timersSistema.current.get(id) ?? []).forEach((t) => clearTimeout(t));
-    timersSistema.current.delete(id);
-  };
 
   const quitarTarea = useCallback((id) => {
-    limpiarTimers(id);
     setSistema((prev) => {
       if (!prev[id]) return prev;
       const sig = { ...prev };
@@ -159,25 +151,26 @@ export function TareasProvider({ children }) {
     });
   }, []);
 
-  // Crea o actualiza una tarea. 'quitarEnMs' la quita sola después (p. ej. el error de salud se queda 6 s)
-  const ponerTarea = useCallback((id, datos, quitarEnMs = null) => {
-    limpiarTimers(id);
-    // 'temporizada': la tarea decide cuánto se queda (p. ej. un error); no la quitan las reglas generales del panel
-    setSistema((prev) => ({ ...prev, [id]: { orden: prev[id]?.orden ?? Date.now(), ...prev[id], ...datos, id, saliendo: false, temporizada: quitarEnMs != null, finEn: datos.estado && datos.estado !== "cargando" ? Date.now() : null } }));
-    if (quitarEnMs != null) {
-      // Se desvanece un momento antes de quitarse (si es la última, el panel sale con ella)
-      const marcar = setTimeout(() => setSistema((prev) => (prev[id] ? { ...prev, [id]: { ...prev[id], saliendo: true } } : prev)), Math.max(0, quitarEnMs - 380));
-      timersSistema.current.set(id, [marcar, setTimeout(() => quitarTarea(id), quitarEnMs)]);
-    }
-  }, [quitarTarea]);
+  // Crea o actualiza una tarea del sistema. Cuándo se quita una terminada lo deciden las reglas del panel
+  // (maximizado: al toque; minimizado: cuando todo termina). 'pct' opcional: avance medible (0-100).
+  const ponerTarea = useCallback((id, datos) => {
+    setSistema((prev) => ({
+      ...prev,
+      [id]: { orden: prev[id]?.orden ?? Date.now(), ...prev[id], ...datos, id, finEn: datos.estado && datos.estado !== "cargando" ? Date.now() : null },
+    }));
+  }, []);
 
-  useEffect(() => () => timersSistema.current.forEach((lista) => lista.forEach((t) => clearTimeout(t))), []);
+  // Cualquier módulo (stores fuera de React, páginas) puede levantar o quitar tareas por el bus
+  useEffect(() => {
+    const a = escuchar("tarea", ({ id, ...datos }) => ponerTarea(id, datos));
+    const b = escuchar("tarea-quitar", (id) => quitarTarea(id));
+    return () => { a(); b(); };
+  }, [ponerTarea, quitarTarea]);
 
-  // Avisos de la app (antes snackbars): una tarea corta en el panel. El mismo aviso repetido no se apila.
+  // Avisos de la app (antes snackbars): una tarea ya terminada. El mismo aviso repetido no se apila.
   useEffect(() => escuchar("aviso", ({ type, message }) => {
     const estado = type === "danger" ? "error" : type === "warning" ? "aviso" : "ok";
-    const duracion = type === "danger" ? 6000 : type === "warning" ? 5000 : type === "info" ? 3500 : 2500;
-    ponerTarea(`aviso:${type}:${message}`, { titulo: message, estado, aviso: true }, duracion);
+    ponerTarea(`aviso:${type}:${message}`, { titulo: message, estado, aviso: true });
   }), [ponerTarea]);
 
   // ---------------- Salud del server y de la BD (al entrar, para todos) ----------------
@@ -198,8 +191,8 @@ export function TareasProvider({ children }) {
         try { localStorage.setItem(STORAGE_VERIFICAR_SALUD, verificarSalud ? "1" : "0"); } catch { /* nada */ }
       }
       if (!mostrar) return;
-      if (ok) ponerTarea("salud", { titulo: "Servidor listo", detalle: "La base de datos está activa.", estado: "ok" }, 1500);
-      else ponerTarea("salud", { titulo: "El servidor está desactivado", detalle: "El servidor está desactivado y debe reiniciarse. Intenta de nuevo en unos minutos.", estado: "error" }, 6000);
+      if (ok) ponerTarea("salud", { titulo: "Servidor listo", detalle: "La base de datos está activa.", estado: "ok" });
+      else ponerTarea("salud", { titulo: "El servidor está desactivado", detalle: "El servidor está desactivado y debe reiniciarse. Intenta de nuevo en unos minutos.", estado: "error" });
     });
     return () => { vivo = false; clearTimeout(lento); };
   }, [ponerTarea]);
@@ -212,9 +205,9 @@ export function TareasProvider({ children }) {
       if (estadoEjecucion === "INICIADO" || estadoEjecucion === "POR_INICIAR") {
         ponerTarea("operacion-replan", { titulo: "Actualizando operación…", detalle: "Se está replanificando la operación. Se actualizará sola para todos.", estado: "cargando" });
       } else if (estadoEjecucion === "DETENIDO") {
-        if (estadoFinalizacion === "ERRONEO") ponerTarea("operacion-replan", { titulo: "No se pudo actualizar la operación", detalle: "Error en el server al replanificar.", estado: "error" }, 6000);
-        else if (estadoFinalizacion === "COLAPSO") ponerTarea("operacion-replan", { titulo: "Operación actualizada", detalle: "Hay pedidos sin atender (ver panel de pedidos).", estado: "aviso" }, 5000);
-        else ponerTarea("operacion-replan", { titulo: "Operación actualizada", detalle: "La operación ya tiene el nuevo plan.", estado: "ok" }, 2500);
+        if (estadoFinalizacion === "ERRONEO") ponerTarea("operacion-replan", { titulo: "No se pudo actualizar la operación", detalle: "Error en el server al replanificar.", estado: "error" });
+        else if (estadoFinalizacion === "COLAPSO") ponerTarea("operacion-replan", { titulo: "Operación actualizada", detalle: "Hay pedidos sin atender (ver panel de pedidos).", estado: "aviso" });
+        else ponerTarea("operacion-replan", { titulo: "Operación actualizada", detalle: "La operación ya tiene el nuevo plan.", estado: "ok" });
       }
     });
   }, [esTrabajador, ponerTarea]);
@@ -328,25 +321,24 @@ export function TareasProvider({ children }) {
     setImportaciones((prev) => { const sig = prev.filter((t) => t.id !== id); guardarImportaciones(sig); return sig; });
   }, []);
 
-  // Terminadas que se quitan solas: si aún hay otras tareas en curso, le dan su lugar a las que siguen
-  const hayEnCurso = tareas.some((t) => t.estado === "cargando");
-  const terminadasNoSim = tareas.filter((t) => t.clase !== "simulacion" && t.estado !== "cargando" && t.finEn && !t.temporizada).map((t) => `${t.clase}:${t.id}`).join(",");
-  useEffect(() => {
-    if (!hayEnCurso || !terminadasNoSim) return undefined;
-    const t = setTimeout(() => {
-      terminadasNoSim.split(",").forEach((clave) => {
-        const [clase, id] = clave.split(/:(.+)/);
-        if (clase === "importacion") quitarImportacion(id);
-        else quitarTarea(id);
-      });
-    }, QUITAR_TERMINADA_MS);
-    return () => clearTimeout(t);
-  }, [hayEnCurso, terminadasNoSim, quitarImportacion, quitarTarea]);
-
   // Todo terminó: se vacía lo que no sea simulación (el panel se encarga de la animación de salida)
   const vaciarTerminadas = useCallback(() => {
     setImportaciones((prev) => { const sig = prev.filter((t) => t.estado === "cargando"); guardarImportaciones(sig); return sig; });
-    setSistema((prev) => Object.fromEntries(Object.entries(prev).filter(([, t]) => t.estado === "cargando" || t.temporizada)));
+    setSistema((prev) => Object.fromEntries(Object.entries(prev).filter(([, t]) => t.estado === "cargando")));
+  }, []);
+
+  const quitar = useCallback((t) => {
+    if (t.clase === "importacion") quitarImportacion(t.id);
+    else if (t.clase === "sistema") quitarTarea(t.id);
+  }, [quitarImportacion, quitarTarea]);
+
+  // Una simulación termina para el usuario al descartarla (X del panel) o al cerrar su Dashboard de Estado final
+  const descartarSimulacion = useCallback((id) => {
+    const meta = leerMeta(id);
+    if (meta && !meta.terminada) detenerSimulacion(id).catch(() => {});
+    borrarSimulacion(id);
+    olvidarSimulacion(id).catch(() => {});
+    if (meta?.reporte) eliminarReporte(meta.reporte).catch(() => {});
   }, []);
 
   // ---------------- Cierre de sesión con tareas en curso ----------------
@@ -378,12 +370,12 @@ export function TareasProvider({ children }) {
     // sistema
     ponerTarea, quitarTarea,
     // panel
-    tareas, quitarImportacion, vaciarTerminadas,
+    tareas, quitar, vaciarTerminadas, descartarSimulacion,
     cupoImportaciones: Math.max(0, MAX_IMPORTACIONES - importaciones.filter((t) => t.estado === "cargando").length),
     simulacionesAbiertas: misSimulaciones.length,
     // salida
     pedirSalida, salida, tareasActivas, resolverSalida,
-  }), [iniciar, alTerminar, ponerTarea, quitarTarea, tareas, quitarImportacion, vaciarTerminadas, importaciones, misSimulaciones.length, pedirSalida, salida, tareasActivas, resolverSalida]);
+  }), [iniciar, alTerminar, ponerTarea, quitarTarea, tareas, quitar, vaciarTerminadas, descartarSimulacion, importaciones, misSimulaciones.length, pedirSalida, salida, tareasActivas, resolverSalida]);
 
   return <TareasContext.Provider value={value}>{children}</TareasContext.Provider>;
 }

@@ -10,13 +10,14 @@ export const NAV_POR_ROL = {
     { to: "/trabajador", label: "Operación", end: true },
     { to: "/trabajador/simulacion", label: "Simulación" },
     { to: "/trabajador/pedidos", label: "Pedidos" },
-    { to: "/trabajador/planes", label: "Planes y eventos" },
+    { to: "/trabajador/planes", label: "Planes" },
+    { to: "/trabajador/eventos", label: "Eventos" },
   ],
   [ROLES.ADMINISTRADOR]: [
     { to: "/admin", label: "Parámetros", end: true },
-    { to: "/admin/ubicaciones", label: "Países y continentes" },
-    { to: "/admin/aeropuertos", label: "Aeropuertos y sedes" },
-    { to: "/admin/usuarios", label: "Usuarios y roles" },
+    { to: "/admin/ubicaciones", label: "Países" },
+    { to: "/admin/aeropuertos", label: "Aeropuertos" },
+    { to: "/admin/usuarios", label: "Usuarios" },
   ],
 };
 

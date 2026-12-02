@@ -1,37 +1,42 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
-  BarraFiltros, Campo, Confirmacion, Etiqueta, IconoMas, Modal, PaginaGestion, Paginador, Segmentado, Selector, Tabla,
+  BarraFiltros, Campo, Confirmacion, ConfirmarDeshabilitar, Etiqueta, IconoMas, Modal, PaginaGestion, Paginador, Segmentado, Selector, Tabla,
 } from "../../components/Gestion/Gestion";
-import { cambiarEstadoUsuario, cambiarRolUsuario, crearUsuario, eliminarUsuario, filtrarUsuariosPagina, usePaises } from "../../api/catalogos";
+import { cambiarEstadoUsuario, cambiarRolUsuario, crearUsuario, filtrarUsuariosPagina, usePaises } from "../../api/catalogos";
+import { conTarea } from "../../tareas/bus";
+import { useTablaServidor } from "../../paginacion/useTablaServidor";
+import { invalidarPaginado } from "../../paginacion/usePaginado";
 import { useAuth } from "../../auth/AuthContext";
 import { ETIQUETA_ROL, ROLES } from "../../auth/session";
 import { useNotify } from "../../notifications/NotificationContext";
-import { usePaginado } from "../../paginacion/usePaginado";
 
-const VACIOS = { correo: "", tipoUsuario: "", estado: "", pais: "" };
+const VACIOS = { tipoUsuario: "", estado: "", pais: "" };
 const TONO_ROL = { ADMINISTRADOR: "ambar", TRABAJADOR: "info", CLIENTE: "neutro" };
 const ESTADO = { ONLINE: ["ok", "En línea"], OFFLINE: ["neutro", "Desconectado"], DISABLED: ["alerta", "Deshabilitado"] };
 const PREFIJO = { CLIENTE: "0000001", TRABAJADOR: "TRA0001", ADMINISTRADOR: "ADM0001" };
 
+// Acción confirmada que corre como tarea del panel (el modal se cierra al confirmar)
+export function ejecutarComoTarea(titulo, fn, alTerminar) {
+  conTarea({ titulo }, fn).then(() => alTerminar?.()).catch(() => {});
+}
+
 export default function Usuarios() {
   const notify = useNotify();
   const { usuario: yo } = useAuth();
-  const [filtros, setFiltros] = useState(VACIOS);
-  const [aplicados, setAplicados] = useState(VACIOS);
+  const [borrador, setBorrador] = useState(VACIOS);
   const [panel, setPanel] = useState(false);
-  const [modal, setModal] = useState(null); // "crear" | { rol } | { estado } | { eliminar }
+  const [modal, setModal] = useState(null); // "crear" | { rol } | { deshabilitar }
 
-  const modelo = { correo: aplicados.correo.trim() || null, tipoUsuario: aplicados.tipoUsuario || null, estado: aplicados.estado || null, pais: aplicados.pais.trim() || null };
-  const { filas: usuarios, pagina, setPagina, hayMas, totalPaginas, total, cargando, recargar: recargarTabla } = usePaginado({
+  const tabla = useTablaServidor({
     recurso: "usuarios",
-    filtros: modelo,
-    cargarBloque: (pag, tam) => filtrarUsuariosPagina(modelo, pag, tam),
+    etiqueta: "usuarios",
+    filtrosIniciales: VACIOS,
+    cargar: ({ texto, tipoUsuario, estado, pais }, pag, tam) => filtrarUsuariosPagina({ correo: texto || null, tipoUsuario: tipoUsuario || null, estado: estado || null, pais: pais.trim() || null }, pag, tam),
     onError: (e) => notify("danger", e.message),
   });
-
-  const aplicar = (f = filtros) => { setAplicados(f); setFiltros(f); setPanel(false); };
+  const aplicados = tabla.filtros;
+  const aplicar = (f = borrador) => { tabla.setFiltros(f); setBorrador(f); setPanel(false); };
   const activos = [];
-  if (aplicados.correo.trim()) activos.push({ clave: "correo", texto: `Correo contiene "${aplicados.correo.trim()}"` });
   if (aplicados.tipoUsuario) activos.push({ clave: "tipoUsuario", texto: ETIQUETA_ROL[aplicados.tipoUsuario] });
   if (aplicados.estado) activos.push({ clave: "estado", texto: ESTADO[aplicados.estado][1] });
   if (aplicados.pais.trim()) activos.push({ clave: "pais", texto: `País ${aplicados.pais.trim()}` });
@@ -50,92 +55,80 @@ export default function Usuarios() {
       render: (u) => (esYo(u) ? null : (
         <>
           <button type="button" className="accion-tabla" onClick={() => setModal({ rol: u })}>Cambiar rol</button>
-          <button type="button" className="accion-tabla" onClick={() => setModal({ estado: u })}>{u.estado === "DISABLED" ? "Habilitar" : "Deshabilitar"}</button>
-          <button type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ eliminar: u })}>Eliminar</button>
+          <button type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ deshabilitar: u })}>Deshabilitar</button>
         </>
       )),
     },
   ];
 
-  const recargar = () => { setModal(null); recargarTabla(); };
+  const alTerminar = () => invalidarPaginado("usuarios");
 
   return (
     <PaginaGestion
-      titulo="Usuarios y roles"
+      titulo="Usuarios"
       descripcion="Los clientes se registran solos. Aquí se crean trabajadores y administradores, y se cambian roles. Al cambiar de rol, el usuario recibe el siguiente código libre de su nuevo rol."
-      onRecargar={recargarTabla}
-      recargando={cargando}
       acciones={<button type="button" className="boton boton--primario" onClick={() => setModal("crear")}><IconoMas /> Crear usuario</button>}
     >
       <BarraFiltros
-        busqueda={filtros.correo}
-        onBusqueda={(v) => setFiltros((f) => ({ ...f, correo: v }))}
-        placeholder="Buscar por correo (Enter)"
+        onRecargar={tabla.recargar} recargando={tabla.recargando}
+        busqueda={tabla.texto} onBusqueda={tabla.cambiarTexto} onBuscar={tabla.aplicarTexto} onLimpiarBusqueda={tabla.limpiarTexto}
+        placeholder="Buscar por correo"
         abierto={panel}
-        onAlternar={() => setPanel((v) => !v)}
+        onAlternar={() => { setBorrador(aplicados); setPanel((v) => !v); }}
         activos={activos}
         onQuitar={(k) => aplicar({ ...aplicados, [k]: VACIOS[k] })}
         onLimpiar={() => aplicar(VACIOS)}
         onAplicar={() => aplicar()}
+        resumen={tabla.total != null && !tabla.cargando ? `${tabla.total} ${tabla.total === 1 ? "usuario" : "usuarios"}` : null}
       >
         <Campo label="Rol">
-          <Segmentado nombre="Rol" value={filtros.tipoUsuario} onChange={(v) => setFiltros({ ...filtros, tipoUsuario: v })}
-            opciones={[{ value: "", label: "Todos" }, { value: ROLES.CLIENTE, label: "Clientes" }, { value: ROLES.TRABAJADOR, label: "Trabajadores" }, { value: ROLES.ADMINISTRADOR, label: "Admins" }]} />
-        </Campo>
-        <Campo label="Estado">
-          <select value={filtros.estado} onChange={(e) => setFiltros({ ...filtros, estado: e.target.value })}>
-            <option value="">Todos</option><option value="ONLINE">En línea</option><option value="OFFLINE">Desconectado</option><option value="DISABLED">Deshabilitado</option>
+          <select value={borrador.tipoUsuario} onChange={(e) => setBorrador({ ...borrador, tipoUsuario: e.target.value })}>
+            <option value="">Todos</option><option value={ROLES.CLIENTE}>Clientes</option><option value={ROLES.TRABAJADOR}>Trabajadores</option><option value={ROLES.ADMINISTRADOR}>Administradores</option>
           </select>
         </Campo>
-        <Campo label="País"><input value={filtros.pais} onChange={(e) => setFiltros({ ...filtros, pais: e.target.value })} placeholder="Contiene" /></Campo>
+        <Campo label="Estado">
+          <select value={borrador.estado} onChange={(e) => setBorrador({ ...borrador, estado: e.target.value })}>
+            <option value="">Todos</option><option value="ONLINE">En línea</option><option value="OFFLINE">Desconectado</option>
+          </select>
+        </Campo>
+        <Campo label="País"><input value={borrador.pais} onChange={(e) => setBorrador({ ...borrador, pais: e.target.value })} placeholder="Contiene" /></Campo>
       </BarraFiltros>
 
-      <Tabla columnas={columnas} filas={usuarios} cargando={cargando} vacio="No hay usuarios con estos filtros." />
-      <Paginador pagina={pagina} total={totalPaginas} hayMas={hayMas} onCambiar={setPagina} />
+      <Tabla columnas={columnas} filas={tabla.filas} cargando={tabla.cargando} vacio="No hay usuarios con estos filtros." />
+      <Paginador pagina={tabla.pagina} total={tabla.totalPaginas} hayMas={tabla.hayMas} onCambiar={tabla.setPagina} />
 
-      {modal === "crear" && <CrearUsuario onCerrar={() => setModal(null)} onListo={recargar} />}
-      {modal?.rol && <CambiarRol usuario={modal.rol} onCerrar={() => setModal(null)} onListo={recargar} />}
-      {modal?.estado && <AccionConfirmada
-        titulo={modal.estado.estado === "DISABLED" ? `Habilitar a ${modal.estado.nombres}` : `Deshabilitar a ${modal.estado.nombres}`}
-        mensaje={modal.estado.estado === "DISABLED"
-          ? `${modal.estado.correo} podrá volver a iniciar sesión.`
-          : `${modal.estado.correo} no podrá iniciar sesión y se cerrarán todas sus sesiones abiertas.`}
-        accion={modal.estado.estado === "DISABLED" ? "Habilitar" : "Deshabilitar"}
-        peligro={modal.estado.estado !== "DISABLED"}
-        ejecutar={() => cambiarEstadoUsuario(modal.estado.codigo, modal.estado.estado === "DISABLED" ? "OFFLINE" : "DISABLED")}
-        onCerrar={() => setModal(null)} onListo={recargar} />}
-      {modal?.eliminar && <AccionConfirmada
-        titulo={`Eliminar a ${modal.eliminar.nombres}`}
-        mensaje={`Se eliminará la cuenta ${modal.eliminar.correo} (${modal.eliminar.codigo}). Si tiene pedidos no se podrá eliminar: deshabilítala en su lugar. Esta acción no se puede deshacer.`}
-        accion="Eliminar usuario" peligro
-        ejecutar={() => eliminarUsuario(modal.eliminar.codigo)}
-        onCerrar={() => setModal(null)} onListo={recargar} />}
+      {modal === "crear" && <CrearUsuario onCerrar={() => setModal(null)} onListo={() => { setModal(null); alTerminar(); }} />}
+      {modal?.rol && <CambiarRol usuario={modal.rol} onCerrar={() => setModal(null)} onConfirmar={(rol) => {
+        const u = modal.rol;
+        setModal(null);
+        ejecutarComoTarea(`Cambiando el rol de ${u.nombres}`, () => cambiarRolUsuario(u.codigo, rol), alTerminar);
+      }} />}
+      {modal?.deshabilitar && (
+        <ConfirmarDeshabilitar
+          titulo={`Deshabilitar a ${modal.deshabilitar.nombres}`}
+          descripcion={`${modal.deshabilitar.correo} no podrá iniciar sesión, se cerrarán sus sesiones y dejará de aparecer en la lista. No se puede deshacer; su correo podrá usarse en una cuenta nueva. No se permite si tiene pedidos en curso o tareas en proceso.`}
+          cambios={[{ campo: "Estado", antes: ESTADO[modal.deshabilitar.estado]?.[1] ?? modal.deshabilitar.estado, despues: "Deshabilitado" }]}
+          onCerrar={() => setModal(null)}
+          onConfirmar={() => {
+            const u = modal.deshabilitar;
+            setModal(null);
+            ejecutarComoTarea(`Deshabilitando a ${u.nombres}`, () => cambiarEstadoUsuario(u.codigo, "DISABLED"), alTerminar);
+          }} />
+      )}
     </PaginaGestion>
   );
 }
 
-function AccionConfirmada({ ejecutar, onListo, ...props }) {
-  const notify = useNotify();
-  const [enviando, setEnviando] = useState(false);
-  return (
-    <Confirmacion {...props} enviando={enviando} onConfirmar={async () => {
-      setEnviando(true);
-      try { const r = await ejecutar(); notify("success", r.mensaje); onListo(); } catch (e) { notify("danger", e.message); setEnviando(false); }
-    }} />
-  );
-}
-
-function CambiarRol({ usuario, onCerrar, onListo }) {
+function CambiarRol({ usuario, onCerrar, onConfirmar }) {
   const [rol, setRol] = useState(usuario.tipoUsuario);
   const [confirmar, setConfirmar] = useState(false);
   if (confirmar) {
     return (
-      <AccionConfirmada
+      <Confirmacion
         titulo={`Cambiar el rol de ${usuario.nombres}`}
-        mensaje={`${usuario.correo} pasará de ${ETIQUETA_ROL[usuario.tipoUsuario]} a ${ETIQUETA_ROL[rol]}. Su código ${usuario.codigo} se reemplaza por el siguiente libre del nuevo rol (formato ${PREFIJO[rol]}). Sus sesiones abiertas reciben el nuevo rol en unos segundos.`}
+        mensaje={`${usuario.correo} pasará de ${ETIQUETA_ROL[usuario.tipoUsuario]} a ${ETIQUETA_ROL[rol]}. Su código ${usuario.codigo} se reemplaza por el siguiente libre del nuevo rol (formato ${PREFIJO[rol]}). Sus sesiones abiertas reciben el nuevo rol en unos segundos.${usuario.tipoUsuario === ROLES.CLIENTE ? " No se permite si tiene pedidos en curso." : ""}`}
         accion="Cambiar rol" peligro={usuario.tipoUsuario === ROLES.ADMINISTRADOR}
-        ejecutar={() => cambiarRolUsuario(usuario.codigo, rol)}
-        onCerrar={onCerrar} onListo={onListo} />
+        onConfirmar={() => onConfirmar(rol)} onCerrar={onCerrar} />
     );
   }
   return (

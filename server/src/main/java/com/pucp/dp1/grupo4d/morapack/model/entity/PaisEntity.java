@@ -20,6 +20,10 @@ public class PaisEntity {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Integer id;
 
+    // Borrado lógico: deshabilitado desaparece de las vistas y deja libre su identificador (ver DDL)
+    @Column(name = "habilitado", nullable = false)
+    private Boolean habilitado = true;
+
     @Column(nullable = false, unique = true, length = 30)
     private String nombre;
 
@@ -58,4 +62,6 @@ public class PaisEntity {
     public void setContinente(ContinenteEntity continente) { this.continente = continente; }
     public List<AeropuertoEntity> getAeropuertos() { return aeropuertos; }
     public void setAeropuertos(List<AeropuertoEntity> aeropuertos) { this.aeropuertos = aeropuertos; }
+    public Boolean getHabilitado() { return habilitado; }
+    public void setHabilitado(Boolean habilitado) { this.habilitado = habilitado; }
 }

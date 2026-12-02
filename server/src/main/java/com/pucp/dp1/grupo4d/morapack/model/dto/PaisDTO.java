@@ -16,4 +16,6 @@ public class PaisDTO implements DTO {
     private String nombre;
     private Integer husoHorario;
     private String continente;
+    // Solo en la búsqueda de gestión: aeropuertos habilitados del país (con alguno no se puede deshabilitar)
+    private Long cantidadAeropuertos;
 }

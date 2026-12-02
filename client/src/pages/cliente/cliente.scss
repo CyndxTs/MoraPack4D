@@ -15,7 +15,7 @@
   }
 
   &__cabecera {
-    display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+    display: flex; align-items: flex-start; gap: 12px;
     h1 { font-size: 1.45rem; font-weight: 750; font-stretch: 92%; letter-spacing: -0.01em; text-transform: none; }
     p { margin: 4px 0 0; font-size: 0.8rem; color: var(--tinta-3); line-height: 1.4; }
     .boton { height: 36px; padding: 0 14px; font-size: 0.85rem; flex-shrink: 0; }
@@ -32,7 +32,7 @@
     div:first-child strong { color: var(--ambar); }
   }
 
-  .segmentado { align-self: flex-start; }
+  .paginador { margin: 0 0 14px; }
 
   &__lista {
     flex: 1; min-height: 0; overflow-y: auto;
@@ -126,7 +126,14 @@
   &__cuerpo .tarjeta + .tarjeta { margin-top: 0; }
 
   &__form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-  &__acciones { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+  &__acciones { grid-column: 1 / -1; display: flex; justify-content: center; gap: 10px; margin-top: 4px; .boton { min-width: 220px; } }
+  &__precio {
+    grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: baseline; gap: 12px;
+    padding: 12px 14px; border-radius: var(--radio); background: var(--abismo); border: 1px solid var(--trazo-suave);
+    span { font-size: 0.86rem; color: var(--tinta-2); font-variant-numeric: tabular-nums; }
+    strong { font-size: 1.25rem; font-weight: 750; color: var(--ambar); font-variant-numeric: tabular-nums; }
+  }
+  .campo input[readonly] { color: var(--tinta-2); background: var(--abismo); cursor: default; }
   .modal2__error { grid-column: 1 / -1; margin: 0; }
 
   &__resumen { position: sticky; top: 20px; display: flex; flex-direction: column; gap: 14px; }

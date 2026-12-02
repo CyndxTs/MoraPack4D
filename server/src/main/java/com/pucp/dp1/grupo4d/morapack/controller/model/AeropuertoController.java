@@ -50,4 +50,15 @@ public class AeropuertoController {
         ListResponse response = aeropuertoService.filtrar(request);
         return ResponseEntity.ok(response);
     }
+
+    @PostMapping("/buscar")
+    public ResponseEntity<ListResponse> buscar(@RequestBody com.pucp.dp1.grupo4d.morapack.model.dto.request.BusquedaRequest request) {
+        return ResponseEntity.ok(aeropuertoService.buscar(request));
+    }
+
+    // Solo ADMINISTRADOR (ver SecurityConfig)
+    @PostMapping("/deshabilitar")
+    public ResponseEntity<com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse> deshabilitar(@RequestBody com.pucp.dp1.grupo4d.morapack.model.dto.request.UserCodeRequest request) {
+        return ResponseEntity.ok(aeropuertoService.deshabilitar(request.getCodigo()));
+    }
 }

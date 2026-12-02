@@ -43,7 +43,8 @@ public class PlanAdapter {
         algorithm.setDestino(aeropuertoAdapter.toAlgorithm(idTransaccion, entity.getDestino()));
         List<Evento> eventos = new ArrayList<>();
         List<EventoEntity> eventosEntity = entity.getEventos();
-        eventosEntity.forEach(e -> eventos.add(eventoAdapter.toAlgorithm(idTransaccion, e)));
+        // Los eventos deshabilitados no afectan la planificación
+        eventosEntity.stream().filter(e -> !Boolean.FALSE.equals(e.getHabilitado())).forEach(e -> eventos.add(eventoAdapter.toAlgorithm(idTransaccion, e)));
         algorithm.setEventos(eventos);
         if(!poolAlgorithm.containsKey(idTransaccion)) {
             poolAlgorithm.put(idTransaccion, new HashMap<>());

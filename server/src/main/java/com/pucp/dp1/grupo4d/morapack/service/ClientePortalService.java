@@ -36,8 +36,11 @@ public class ClientePortalService {
     private final AeropuertoService aeropuertoService;
     private final ParametrosService parametrosService;
     private final G4DService g4dService;
+    private final com.pucp.dp1.grupo4d.morapack.service.model.UsuarioService usuarioService;
 
-    public ClientePortalService(PedidoService pedidoService, AeropuertoService aeropuertoService, ParametrosService parametrosService, G4DService g4dService) {
+    public ClientePortalService(PedidoService pedidoService, AeropuertoService aeropuertoService, ParametrosService parametrosService, G4DService g4dService,
+                                com.pucp.dp1.grupo4d.morapack.service.model.UsuarioService usuarioService) {
+        this.usuarioService = usuarioService;
         this.pedidoService = pedidoService;
         this.aeropuertoService = aeropuertoService;
         this.parametrosService = parametrosService;
@@ -73,6 +76,8 @@ public class ClientePortalService {
         r.put("maxDiasEntregaIntercontinental", p != null ? p.getMaxDiasEntregaIntercontinental() : 3);
         r.put("maxHorasRecojo", p != null ? p.getMaxHorasRecojo() : 2.0);
         r.put("maxPaquetes", MAX_PAQUETES);
+        r.put("precioProducto", p != null ? p.getPrecioProducto() : new java.math.BigDecimal("69.67"));
+        r.put("maxPedidosEnCurso", p != null ? p.getMaxPedidosEnCursoCliente() : 10);
         return r;
     }
 
@@ -91,6 +96,12 @@ public class ClientePortalService {
         Integer cantidad = request.getCantidadSolicitada();
         if (cantidad == null || cantidad < 1 || cantidad > MAX_PAQUETES) {
             throw new G4DException(String.format("La cantidad debe estar entre 1 y %d paquetes.", MAX_PAQUETES));
+        }
+        ParametrosEntity parametros = parametrosService.findById(1);
+        int maxEnCurso = (parametros != null && parametros.getMaxPedidosEnCursoCliente() != null) ? parametros.getMaxPedidosEnCursoCliente() : 10;
+        var cliente = usuarioService.findByCodigo(codCliente).orElseThrow(() -> new G4DException("Tu cuenta no existe."));
+        if (pedidoService.contarEnCursoDeCliente(cliente.getId()) >= maxEnCurso) {
+            throw new G4DException(String.format("Ya tienes %d pedidos en curso, el máximo permitido. Podrás hacer otro cuando llegue alguno.", maxEnCurso));
         }
         PedidoDTO dto = new PedidoDTO();
         dto.setTipoEscenario(TipoEscenario.OPERACION.toString());

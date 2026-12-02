@@ -66,10 +66,17 @@ public class ParametrosMapper {
         dto.setFactorDeDisposicionOperacional(entity.getFactorDeDisposicionOperacional());
         dto.setFactorDeLejania(entity.getFactorDeLejania());
         dto.setReplanificacionAutomatica(entity.getReplanificacionAutomatica());
-        dto.setMinutosEsperaReplanificacion(entity.getMinutosEsperaReplanificacion());
+        dto.setReplanificarAlRegistrarPedido(entity.getReplanificarAlRegistrarPedido());
         dto.setReplanificarAlRegistrarEvento(entity.getReplanificarAlRegistrarEvento());
-        dto.setSegundosUmbralReplanificacion(entity.getSegundosUmbralReplanificacion());
+        dto.setMinutosEsperaReplanificacion(entity.getMinutosEsperaReplanificacion());
+        dto.setMinutosUmbralReplanificacion(entity.getMinutosUmbralReplanificacion());
         dto.setPurgaAutomatica(entity.getPurgaAutomatica());
+        dto.setMinutosEsperaPurga(entity.getMinutosEsperaPurga());
+        dto.setMaxSimulacionesUsuario(entity.getMaxSimulacionesUsuario());
+        dto.setMaxImportacionesUsuario(entity.getMaxImportacionesUsuario());
+        dto.setMaxExportacionesUsuario(entity.getMaxExportacionesUsuario());
+        dto.setPrecioProducto(entity.getPrecioProducto());
+        dto.setMaxPedidosEnCursoCliente(entity.getMaxPedidosEnCursoCliente());
         dto.setVerificarSalud(entity.getVerificarSalud());
         return dto;
     }

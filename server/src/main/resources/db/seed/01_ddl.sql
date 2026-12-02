@@ -3,6 +3,10 @@
 --  - Sin schema fijo: se ejecuta sobre la BD indicada en la URL JDBC (local o TiDB Cloud).
 --  - Todas las fechas/horas se guardan en UTC. Convención: fh_ = DATETIME, f_ = DATE, h_ = TIME.
 --  - duracion (PLAN, RUTA) se expresa en horas (DOUBLE).
+--  - Deshabilitar (borrado lógico): PAIS, AEROPUERTO, PLAN y EVENTO tienen `habilitado`. Un registro deshabilitado
+--    desaparece de las vistas y deja libre su identificador: su unicidad se valida sobre una columna generada que
+--    vale NULL cuando está deshabilitado (los NULL no chocan en un índice único). USUARIO usa estado = 'DISABLED' y
+--    PEDIDO estado = 'CANCELADO'.
 -- =====================================================================================
 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0;
 
@@ -44,8 +48,11 @@ CREATE TABLE `PAIS` (
   `nombre` VARCHAR(30) NOT NULL,
   `huso_horario` INT NOT NULL,
   `id_continente` INT UNSIGNED NOT NULL,
+  `habilitado` TINYINT(1) NOT NULL DEFAULT 1,
+  `nombre_activo` VARCHAR(30) GENERATED ALWAYS AS (IF(`habilitado` = 1, `nombre`, NULL)) STORED,
   PRIMARY KEY (`id`),
-  UNIQUE INDEX `UK_PAIS_NOMBRE` (`nombre`),
+  UNIQUE INDEX `UK_PAIS_NOMBRE_ACTIVO` (`nombre_activo`),
+  INDEX `IDX_PAIS_NOMBRE` (`nombre`),
   INDEX `IDX_PAIS_CONTINENTE` (`id_continente`),
   CONSTRAINT `FK_PAIS_CONTINENTE` FOREIGN KEY (`id_continente`) REFERENCES `CONTINENTE` (`id`)
 );
@@ -132,9 +139,13 @@ CREATE TABLE `AEROPUERTO` (
   `longitud_dec` DOUBLE NOT NULL,
   `es_sede` TINYINT(1) NOT NULL DEFAULT 0,
   `id_pais` INT UNSIGNED NOT NULL,
+  `habilitado` TINYINT(1) NOT NULL DEFAULT 1,
+  `codigo_activo` VARCHAR(4) GENERATED ALWAYS AS (IF(`habilitado` = 1, `codigo`, NULL)) STORED,
+  `alias_activo` VARCHAR(4) GENERATED ALWAYS AS (IF(`habilitado` = 1, `alias`, NULL)) STORED,
   PRIMARY KEY (`id`),
-  UNIQUE INDEX `UK_AEROPUERTO_CODIGO` (`codigo`),
-  UNIQUE INDEX `UK_AEROPUERTO_ALIAS` (`alias`),
+  UNIQUE INDEX `UK_AEROPUERTO_CODIGO_ACTIVO` (`codigo_activo`),
+  UNIQUE INDEX `UK_AEROPUERTO_ALIAS_ACTIVO` (`alias_activo`),
+  INDEX `IDX_AEROPUERTO_CODIGO` (`codigo`),
   INDEX `IDX_AEROPUERTO_PAIS` (`id_pais`),
   CONSTRAINT `FK_AEROPUERTO_PAIS` FOREIGN KEY (`id_pais`) REFERENCES `PAIS` (`id`)
 );
@@ -261,8 +272,11 @@ CREATE TABLE `PLAN` (
   `h_llegada` TIME NOT NULL,
   `id_aeropuerto_origen` INT UNSIGNED NOT NULL,
   `id_aeropuerto_destino` INT UNSIGNED NOT NULL,
+  `habilitado` TINYINT(1) NOT NULL DEFAULT 1,
+  `codigo_activo` VARCHAR(20) GENERATED ALWAYS AS (IF(`habilitado` = 1, `codigo`, NULL)) STORED,
   PRIMARY KEY (`id`),
-  UNIQUE INDEX `UK_PLAN_CODIGO` (`codigo`),
+  UNIQUE INDEX `UK_PLAN_CODIGO_ACTIVO` (`codigo_activo`),
+  INDEX `IDX_PLAN_CODIGO` (`codigo`),
   INDEX `IDX_PLAN_ORIGEN` (`id_aeropuerto_origen`),
   INDEX `IDX_PLAN_DESTINO` (`id_aeropuerto_destino`),
   CONSTRAINT `FK_PLAN_AEROPUERTO_ORIGEN` FOREIGN KEY (`id_aeropuerto_origen`) REFERENCES `AEROPUERTO` (`id`),
@@ -316,8 +330,11 @@ CREATE TABLE `EVENTO` (
   `nueva_capacidad` INT NULL DEFAULT NULL,
   `tipo_escenario` ENUM('OPERACION', 'SIMULACION') NOT NULL DEFAULT 'SIMULACION',
   `id_plan` INT UNSIGNED NOT NULL,
+  `habilitado` TINYINT(1) NOT NULL DEFAULT 1,
+  `codigo_activo` VARCHAR(20) GENERATED ALWAYS AS (IF(`habilitado` = 1, `codigo`, NULL)) STORED,
   PRIMARY KEY (`id`),
-  UNIQUE INDEX `UK_EVENTO_CODIGO` (`codigo`),
+  UNIQUE INDEX `UK_EVENTO_CODIGO_ACTIVO` (`codigo_activo`),
+  INDEX `IDX_EVENTO_CODIGO` (`codigo`),
   INDEX `IDX_EVENTO_PLAN` (`id_plan`),
   INDEX `IDX_EVENTO_ESCENARIO_INICIO` (`tipo_escenario`, `fh_inicio`),
   CONSTRAINT `FK_EVENTO_PLAN` FOREIGN KEY (`id_plan`) REFERENCES `PLAN` (`id`),
@@ -339,29 +356,42 @@ CREATE TABLE `PARAMETROS` (
   `max_horas_estancia` DOUBLE NOT NULL DEFAULT 12.0,
   `min_horas_estancia` DOUBLE NOT NULL DEFAULT 1.0,
   `prob_replanificacion` DOUBLE NOT NULL DEFAULT 0.350,
-  `d_min` DOUBLE NOT NULL DEFAULT 0.005,
-  `i_max` INT NOT NULL DEFAULT 3,
+  `d_min` DOUBLE NOT NULL DEFAULT 0.015,
+  `i_max` INT NOT NULL DEFAULT 2,
   `ele_min` INT NOT NULL DEFAULT 1,
-  `ele_max` INT NOT NULL DEFAULT 2,
+  `ele_max` INT NOT NULL DEFAULT 3,
   `k_min` INT NOT NULL DEFAULT 3,
   `k_max` INT NOT NULL DEFAULT 5,
-  `n_max` INT NOT NULL DEFAULT 6,
-  `t_max` INT NOT NULL DEFAULT 7,
+  `n_max` INT NOT NULL DEFAULT 5,
+  `t_max` INT NOT NULL DEFAULT 15,
   `f_ua` DOUBLE NOT NULL DEFAULT 1.015,
   `f_ut` DOUBLE NOT NULL DEFAULT 5000.0,
   `f_de` DOUBLE NOT NULL DEFAULT 2000.0,
   `f_do` DOUBLE NOT NULL DEFAULT 3000.0,
   `f_lj` DOUBLE NOT NULL DEFAULT 0.0085,
+  -- Automatización y sistema
+  --  replanificacion_automatica: interruptor general. Con "al registrar pedidos" y/o "al registrar eventos" la
+  --  replanificación se programa para N minutos después del primer registro; con ambos apagados, cada N minutos.
   `replanificacion_automatica` BOOLEAN NOT NULL DEFAULT FALSE,
-  `minutos_espera_replanificacion` INT NOT NULL DEFAULT 15,
+  `replanificar_al_registrar_pedido` BOOLEAN NOT NULL DEFAULT FALSE,
   `replanificar_al_registrar_evento` BOOLEAN NOT NULL DEFAULT FALSE,
-  `segundos_umbral_replanificacion` INT NOT NULL DEFAULT 180,
+  `minutos_espera_replanificacion` INT NOT NULL DEFAULT 15,
+  `minutos_umbral_replanificacion` INT NOT NULL DEFAULT 5,
   `purga_automatica` BOOLEAN NOT NULL DEFAULT TRUE,
+  `minutos_espera_purga` INT NOT NULL DEFAULT 60,
   `verificar_salud` BOOLEAN NOT NULL DEFAULT TRUE,
+  `max_simulaciones_usuario` INT NOT NULL DEFAULT 3,
+  `max_importaciones_usuario` INT NOT NULL DEFAULT 5,
+  `max_exportaciones_usuario` INT NOT NULL DEFAULT 5,
+  -- Reglas del servicio
+  `precio_producto` DECIMAL(10,2) NOT NULL DEFAULT 69.67,
+  `max_pedidos_en_curso_cliente` INT NOT NULL DEFAULT 10,
   PRIMARY KEY (`id`),
   CONSTRAINT `CK_PARAMETROS_FILA_UNICA` CHECK (`id` = 1),
-  CONSTRAINT `CK_PARAMETROS_ESPERA` CHECK (`minutos_espera_replanificacion` BETWEEN 0 AND 1440),
-  CONSTRAINT `CK_PARAMETROS_UMBRAL` CHECK (`segundos_umbral_replanificacion` BETWEEN 120 AND 240)
+  CONSTRAINT `CK_PARAMETROS_ESPERA` CHECK (`minutos_espera_replanificacion` BETWEEN 10 AND 60),
+  CONSTRAINT `CK_PARAMETROS_UMBRAL` CHECK (`minutos_umbral_replanificacion` BETWEEN 5 AND 10),
+  CONSTRAINT `CK_PARAMETROS_PURGA` CHECK (`minutos_espera_purga` BETWEEN 60 AND 180),
+  CONSTRAINT `CK_PARAMETROS_ESTANCIA` CHECK (`min_horas_estancia` < `max_horas_estancia`)
 );
 
 SET FOREIGN_KEY_CHECKS=@OLD_FOREIGN_KEY_CHECKS;
