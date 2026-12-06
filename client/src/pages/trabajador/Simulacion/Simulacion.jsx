@@ -281,9 +281,10 @@ export default function Simulacion() {
     if (metaRef.current?.reporte && metaRef.current?.terminada) { setReporteAbierto(true); return; }
     setGenerando(true);
     try {
-      await conTarea({ titulo: "Generando reporte de la simulación", tituloOk: "Reporte de la simulación listo" }, async () => {
+      await conTarea({ titulo: "Generando reporte de la simulación", tituloOk: "Reporte de la simulación listo", reintentable: false }, async ({ aceptada }) => {
         await prepararSeguimientoDeExportaciones();
         const idExportacion = await iniciarExportacion(id, "SIMULACION");
+        aceptada(); // el server ya empezó: sin timeout ni reintentos, el final llega por WebSocket
         const fin = await esperarExportacion(idExportacion);
         if (fin.estadoFinalizacion === "ERRONEO") throw new Error("El server no pudo generar el reporte.");
         return { mensaje: "Se abrió la vista previa." };
@@ -346,8 +347,8 @@ export default function Simulacion() {
   );
 
   return (
-    <ScenarioWorkspace escenario={escenario} nowMs={nowMs} controles={controles} overlays={overlays} mostrarVuelos={!!meta?.realInicioMs}>
-      {esperandoPrimerBloque && <SimulationLoadingOverlay text="Iniciando entorno de simulación..." onCancelar={cancelarInicio} cancelando={cancelando} />}
+    <ScenarioWorkspace escenario={escenario} nowMs={nowMs} controles={controles} overlays={overlays} mostrarVuelos={!!meta?.realInicioMs}
+      bloqueo={esperandoPrimerBloque ? <SimulationLoadingOverlay text="Preparando entorno de simulación..." onCancelar={cancelarInicio} cancelando={cancelando} /> : null}>
 
       {configAbierta && (
         <ConfigurarSimulacionModal

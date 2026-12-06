@@ -14,7 +14,9 @@ export class ApiError extends Error {
   }
 }
 
-export const http = axios.create({ baseURL: API_BASE });
+// 30 s por llamada: un server saturado o dormido no deja la tarea colgada (los reintentos los hace tareas/bus.js)
+export const TIMEOUT_MS = 30000;
+export const http = axios.create({ baseURL: API_BASE, timeout: TIMEOUT_MS });
 
 // Las rutas de /auth no llevan token (salvo mi-cuenta)
 const esAuthPublica = (url = "") => /^\/?auth\//.test(url) && !/^\/?auth\/mi-cuenta/.test(url);
@@ -42,7 +44,10 @@ http.interceptors.response.use(
   (response) => response,
   async (error) => {
     if (!error.response) {
-      return Promise.reject(new ApiError("No se pudo conectar con el servidor."));
+      if (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT") {
+        return Promise.reject(new ApiError(`El servidor tardó más de ${TIMEOUT_MS / 1000} s en responder.`, null, "TIMEOUT"));
+      }
+      return Promise.reject(new ApiError("No se pudo conectar con el servidor.", null, "SIN_RESPUESTA"));
     }
     const { status, config } = error.response;
     const data = await leerCuerpo(error.response.data);

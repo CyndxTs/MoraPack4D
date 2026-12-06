@@ -118,7 +118,7 @@ export default function Planes() {
           onConfirmar={() => {
             const p = modal.deshabilitar;
             setModal(null);
-            conTarea({ titulo: `Deshabilitando el plan ${p.codigo}` }, () => deshabilitarPlan(p.codigo)).then(() => invalidarPaginado("planes")).catch(() => {});
+            conTarea({ titulo: `Deshabilitando el plan ${p.codigo}`, despues: () => invalidarPaginado("planes") }, () => deshabilitarPlan(p.codigo)).catch(() => {});
           }} />
       )}
     </PaginaGestion>

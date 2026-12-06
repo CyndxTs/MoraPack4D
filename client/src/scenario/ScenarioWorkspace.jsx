@@ -20,10 +20,11 @@ const FILTROS_INICIALES = {
  *  - controles : contenido del panel "Mostrar controles"
  *  - overlays  : elementos extra sobre el mapa (alertas, reporte, botones)
  *  - mostrarVuelos : false antes de que empiece la simulación
+ *  - bloqueo   : pantalla de carga sobre mapa, controles y barra de herramientas (no cubre header ni panel global)
  *  - children : modales de la página (quedan dentro de .scenario-root para tomar sus estilos)
  */
 // resaltado: { vuelos, aeropuerto } controlado desde afuera (p. ej. el pedido elegido en "Mis envíos")
-export default function ScenarioWorkspace({ escenario, nowMs, controles, overlays, mostrarVuelos = true, mostrarFlota = true, mostrarPanel = true, resaltado = null, children }) {
+export default function ScenarioWorkspace({ escenario, nowMs, controles, overlays, mostrarVuelos = true, mostrarFlota = true, mostrarPanel = true, resaltado = null, bloqueo = null, children }) {
   const mapRef = useRef(null);
   const [collapsed, setCollapsed] = useState(true);
   const [tab, setTab] = useState("flights");
@@ -196,6 +197,7 @@ export default function ScenarioWorkspace({ escenario, nowMs, controles, overlay
           </div>
         </div>
       </section>
+      {bloqueo}
     </div>
     {children}
     </div>

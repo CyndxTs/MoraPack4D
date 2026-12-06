@@ -93,7 +93,7 @@ export default function Parametros() {
     setGuardando(true);
     setIntento(false);
     try {
-      const r = await conTarea({ titulo: "Recargando parámetros", tituloOk: "Cambios descartados" }, async () => {
+      const r = await conTarea({ titulo: "Recargando parámetros", tituloOk: "Cambios descartados", reintentable: false }, async () => {
         const nuevos = await obtenerParametros();
         return { ...nuevos, mensaje: "Se cargaron los valores guardados." };
       });
@@ -142,7 +142,7 @@ export default function Parametros() {
     ["dMin", "iMax", "kMin", "kMax", "nMax", "tMax"].forEach((k) => { if (k in envio) envio[k.toLowerCase()] = envio[k]; });
     setGuardando(true);
     try {
-      const r = await conTarea({ titulo: "Guardando parámetros", tituloOk: "Parámetros guardados", tituloError: "No se pudieron guardar los parámetros" }, async () => {
+      const r = await conTarea({ titulo: "Guardando parámetros", tituloOk: "Parámetros guardados", tituloError: "No se pudieron guardar los parámetros", reintentable: false }, async () => {
         await guardarParametros(envio);
         const nuevos = await obtenerParametros();
         return { ...nuevos, mensaje: `${Object.keys(diff).length} ${Object.keys(diff).length === 1 ? "valor actualizado" : "valores actualizados"}.` };

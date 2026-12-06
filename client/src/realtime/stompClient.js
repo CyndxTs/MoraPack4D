@@ -17,6 +17,14 @@ let secuencia = 0;
 const suscripciones = new Map(); // id -> { destino, handler, stomp }
 const oyentesDeConexion = new Set();
 
+// WebSocket "perdido": varios intentos seguidos de (re)conexión sin éxito. Mismo criterio que las tareas: 3 intentos.
+const MAX_FALLOS_WS = 3;
+let fallosWs = 0;
+let perdida = false;
+const oyentesDePerdida = new Set();
+// estado: "perdida" | "reintentando" | "recuperada"
+const avisarPerdida = (estado) => oyentesDePerdida.forEach((fn) => fn(estado));
+
 function avisarConexion() {
   oyentesDeConexion.forEach((fn) => fn(conectado));
 }
@@ -26,6 +34,7 @@ function asegurarCliente() {
   client = new Client({
     brokerURL: WS_URL,
     reconnectDelay: 3000,
+    connectionTimeout: 10000, // un intento colgado cuenta como fallido
     heartbeatIncoming: 10000,
     heartbeatOutgoing: 10000,
     debug: () => {},
@@ -37,6 +46,8 @@ function asegurarCliente() {
     },
     onConnect: () => {
       conectado = true;
+      fallosWs = 0;
+      if (perdida) { perdida = false; avisarPerdida("recuperada"); }
       suscripciones.forEach((s) => {
         s.stomp = client.subscribe(s.destino, s.handler);
       });
@@ -48,6 +59,10 @@ function asegurarCliente() {
         suscripciones.forEach((s) => (s.stomp = null));
         avisarConexion();
       }
+      // Cierre voluntario (logout) o sin sesión: no es una caída
+      if (!client?.active || !leerSesion()) return;
+      fallosWs += 1;
+      if (fallosWs >= MAX_FALLOS_WS && !perdida) { perdida = true; avisarPerdida("perdida"); }
     },
     onStompError: (frame) => {
       console.error("[STOMP]", frame.headers?.message, frame.body);
@@ -101,6 +116,24 @@ export const estaConectado = () => conectado;
 export function alCambiarConexion(fn) {
   oyentesDeConexion.add(fn);
   return () => oyentesDeConexion.delete(fn);
+}
+
+export const conexionPerdida = () => perdida;
+
+// Avisa cuando el WebSocket no logra reconectar ("perdida"), se reintenta a mano ("reintentando") o vuelve ("recuperada")
+export function alPerderConexion(fn) {
+  oyentesDePerdida.add(fn);
+  return () => oyentesDePerdida.delete(fn);
+}
+
+// "Reintentar" tras perder la conexión: reinicia el cliente con intentos nuevos
+export async function reconectar() {
+  asegurarCliente();
+  fallosWs = 0;
+  perdida = false;
+  avisarPerdida("reintentando");
+  try { await client.deactivate(); } catch { /* ya estaba cerrado */ }
+  if (leerSesion()) client.activate();
 }
 
 // Espera la conexión (máx. 'timeoutMs'); no falla si no llega: la app sigue y se re-suscribe luego

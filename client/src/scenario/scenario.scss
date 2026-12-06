@@ -7,6 +7,7 @@
    ========================================================================== */
 
 .page {
+  position: relative; // ancla el bloqueo de carga (prop 'bloqueo') al área de trabajo
   display: flex;
   width: 100%;
   max-width: 100vw;

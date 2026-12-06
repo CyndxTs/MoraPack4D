@@ -858,6 +858,8 @@ export function LoadingOverlay({ text = "Cargando...", progreso = null }) {
 // === NUEVO COMPONENTE PARA SIMULACIÓN ===
 // src/components/ui/ui.jsx
 
+// Bloqueo del área de trabajo (mapa, controles y barra de herramientas). Va dentro de ScenarioWorkspace (prop 'bloqueo'),
+// no cubre el header ni el panel global de tareas. Sin 'onCancelar' no muestra botón (p. ej. "Cargando operación").
 export function SimulationLoadingOverlay({ text = "Cargando...", onCancelar, cancelando = false }) {
   const [seconds, setSeconds] = useState(0);
 
@@ -870,7 +872,7 @@ export function SimulationLoadingOverlay({ text = "Cargando...", onCancelar, can
   }, []);
 
   return (
-    <div className="loading-overlay">
+    <div className="loading-overlay loading-overlay--mapa">
       <div className="spinner"></div>
       <p
         style={{

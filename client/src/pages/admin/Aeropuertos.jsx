@@ -40,8 +40,8 @@ export default function Aeropuertos() {
   const cambiarSede = () => {
     const { sede, activar } = modal;
     setModal(null);
-    conTarea({ titulo: activar ? `Haciendo sede a ${sede.codigo}` : `Quitando la sede de ${sede.codigo}` }, () => cambiarSedeApi(sede.codigo, activar))
-      .then(refrescar).catch(() => {});
+    conTarea({ titulo: activar ? `Haciendo sede a ${sede.codigo}` : `Quitando la sede de ${sede.codigo}`, despues: refrescar }, () => cambiarSedeApi(sede.codigo, activar))
+      .catch(() => {});
   };
 
   const columnas = [
@@ -122,7 +122,7 @@ export default function Aeropuertos() {
           onConfirmar={() => {
             const a = modal.deshabilitar;
             setModal(null);
-            conTarea({ titulo: `Deshabilitando ${a.codigo}` }, () => deshabilitarAeropuerto(a.codigo)).then(refrescar).catch(() => {});
+            conTarea({ titulo: `Deshabilitando ${a.codigo}`, despues: refrescar }, () => deshabilitarAeropuerto(a.codigo)).catch(() => {});
           }} />
       )}
     </PaginaGestion>

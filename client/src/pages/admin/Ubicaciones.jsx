@@ -82,7 +82,7 @@ export default function Ubicaciones() {
           onConfirmar={() => {
             const p = modal.deshabilitar;
             setModal(null);
-            conTarea({ titulo: `Deshabilitando ${p.nombre}` }, () => deshabilitarPais(p.nombre)).then(refrescar).catch(() => {});
+            conTarea({ titulo: `Deshabilitando ${p.nombre}`, despues: refrescar }, () => deshabilitarPais(p.nombre)).catch(() => {});
           }} />
       )}
     </PaginaGestion>

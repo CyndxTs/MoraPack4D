@@ -134,7 +134,7 @@ export default function Pedidos() {
           onConfirmar={() => {
             const p = modal.cancelar;
             setModal(null);
-            conTarea({ titulo: `Cancelando el pedido ${p.codigo}` }, () => cancelarPedido(p.codigo)).then(() => invalidarPaginado("pedidos")).catch(() => {});
+            conTarea({ titulo: `Cancelando el pedido ${p.codigo}`, despues: () => invalidarPaginado("pedidos") }, () => cancelarPedido(p.codigo)).catch(() => {});
           }}
         />
       )}

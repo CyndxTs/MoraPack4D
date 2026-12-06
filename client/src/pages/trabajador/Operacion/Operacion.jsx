@@ -18,6 +18,7 @@ import { zonaCorta } from "../../../utils/zona";
 import DashboardModal from "./DashboardModal";
 import ReporteModal from "../../../components/Reporte/ReporteModal";
 import { conTarea } from "../../../tareas/bus";
+import { SimulationLoadingOverlay } from "../../../components/UI/ui";
 
 const KEY_DASHBOARD_VISTO = "morapack.dashboardVisto";
 
@@ -32,9 +33,10 @@ const TAREA_CARGA = {
 // Genera el reporte (txt + pdf) de la operación como tarea del panel; devuelve el archivo
 async function generarReporteOperacion() {
   const idTransaccion = `OP${Date.now()}`;
-  await conTarea({ titulo: "Generando reporte de la operación", tituloOk: "Reporte de la operación listo" }, async () => {
+  await conTarea({ titulo: "Generando reporte de la operación", tituloOk: "Reporte de la operación listo", reintentable: false }, async ({ aceptada }) => {
     await prepararSeguimientoDeExportaciones();
     const idExportacion = await iniciarExportacion(idTransaccion, "OPERACION");
+    aceptada(); // el server ya empezó: sin timeout ni reintentos, el final llega por WebSocket
     const fin = await esperarExportacion(idExportacion);
     if (fin.estadoFinalizacion === "ERRONEO") throw new Error("El server no pudo generar el reporte.");
     return { mensaje: "Se abrió la vista previa." };
@@ -133,7 +135,8 @@ export default function Operacion() {
   );
 
   return (
-    <ScenarioWorkspace escenario={escenario} nowMs={nowMs} controles={controles} overlays={overlays}>
+    <ScenarioWorkspace escenario={escenario} nowMs={nowMs} controles={controles} overlays={overlays}
+      bloqueo={estadoCarga === "CARGANDO" ? <SimulationLoadingOverlay text="Cargando operación..." /> : null}>
       {dashboardAbierto && (
         <DashboardModal escenario={escenario} nowMs={nowMs} onClose={cerrarDashboard}
           alerta={escenario.noAtendidos.length > 0 ? { titulo: "Pedidos sin atender", mensaje: `${escenario.noAtendidos.length} ${escenario.noAtendidos.length === 1 ? "pedido no pudo" : "pedidos no pudieron"} planificarse a tiempo en el último plan.` } : null}

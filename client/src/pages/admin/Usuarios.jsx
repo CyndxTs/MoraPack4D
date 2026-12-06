@@ -17,7 +17,7 @@ const PREFIJO = { CLIENTE: "0000001", TRABAJADOR: "TRA0001", ADMINISTRADOR: "ADM
 
 // Acción confirmada que corre como tarea del panel (el modal se cierra al confirmar)
 export function ejecutarComoTarea(titulo, fn, alTerminar) {
-  conTarea({ titulo }, fn).then(() => alTerminar?.()).catch(() => {});
+  conTarea({ titulo, despues: () => alTerminar?.() }, fn).catch(() => {});
 }
 
 export default function Usuarios() {

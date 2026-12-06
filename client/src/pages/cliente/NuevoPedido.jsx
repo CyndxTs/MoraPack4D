@@ -61,9 +61,8 @@ export default function NuevoPedido() {
     setConfirmar(false);
     setDestino("");
     setCantidad("");
-    conTarea({ titulo: "Realizando pedido", detalle: `${cant} ${cant === 1 ? "producto" : "productos"} a ${ciudad}.`, tituloOk: "Pedido realizado", tituloError: "No se pudo realizar el pedido" },
+    conTarea({ titulo: "Realizando pedido", detalle: `${cant} ${cant === 1 ? "producto" : "productos"} a ${ciudad}.`, tituloOk: "Pedido realizado", tituloError: "No se pudo realizar el pedido", despues: () => refrescarPedidosEnCurso().catch(() => {}) },
       () => registrarMiPedido(d, cant))
-      .then(() => refrescarPedidosEnCurso().catch(() => {}))
       .catch(() => {});
   };
 

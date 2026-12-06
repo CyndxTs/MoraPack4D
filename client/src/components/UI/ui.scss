@@ -796,6 +796,12 @@
   }
 }
 
+// Variante que se queda dentro de su contenedor (el área de trabajo de la simulación/operación), sin tapar header ni panel global
+.loading-overlay.loading-overlay--mapa {
+  position: absolute;
+  z-index: 1500; // sobre mapa, controles y barra; debajo de los modales y del panel global (1900)
+}
+
 .spinner {
   width: 70px;
   height: 70px;

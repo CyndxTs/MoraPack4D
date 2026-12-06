@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useTareas, ETIQUETA_TIPO } from "./TareasContext";
+import { useTareas, ETIQUETA_TIPO, esPersistente } from "./TareasContext";
+import { INTENTOS_MAX } from "./bus";
 import { formatFecha } from "../utils/fechas";
 import "./tareas.scss";
 
@@ -32,6 +33,21 @@ function Icono({ estado, onQuitar, etiqueta }) {
   );
 }
 
+// Reintentar (solo con error) y X: cancela la tarea en curso o la quita si ya falló
+function Acciones({ t, onQuitar, onReintentar }) {
+  const reintentable = t.estado === "error" && (!!t.reintentar || !!t.reintentable);
+  const quitable = esPersistente(t) || (t.estado === "cargando" && !!t.cancelar);
+  if (!reintentable && !quitable) return null;
+  return (
+    <>
+      {reintentable && <button type="button" className="imp-item__abrir" onClick={onReintentar}>Reintentar</button>}
+      {quitable && (
+        <button type="button" className="imp-item__abrir imp-item__abrir--quitar" onClick={onQuitar} aria-label={`Cancelar ${t.nombre ?? t.titulo}`} title={t.estado === "cargando" ? "Cancelar tarea" : "Quitar del panel"}>✕</button>
+      )}
+    </>
+  );
+}
+
 function Barra({ pct, indeterminada = false, etiqueta }) {
   if (indeterminada) return <div className="imp-barra imp-barra--indeterminada" role="progressbar" aria-label={etiqueta}><span /></div>;
   return (
@@ -55,7 +71,7 @@ function Detalle({ abierto, onToggle, children }) {
   );
 }
 
-function ItemImportacion({ t, saliendo }) {
+function ItemImportacion({ t, saliendo, onQuitar, onReintentar }) {
   const [detalle, setDetalle] = useState(false);
   const pct = Math.round(t.general ?? 0);
   const pctTarea = t.total > 0 ? Math.min(100, Math.round((t.completado / t.total) * 100)) : 0;
@@ -69,6 +85,7 @@ function ItemImportacion({ t, saliendo }) {
           <span className="imp-item__nombre" title={t.nombre}>{t.nombre}</span>
           <span className="imp-item__tipo">Importando {(ETIQUETA_TIPO[t.tipo] ?? t.tipo ?? "archivo").toLowerCase()} · {sub}</span>
         </div>
+        <Acciones t={t} onQuitar={onQuitar} onReintentar={onReintentar} />
       </div>
       <Barra pct={t.estado === "error" ? pct : t.estado === "cargando" ? pct : 100} etiqueta={`Avance de ${t.nombre}`} />
       <Detalle abierto={detalle} onToggle={() => setDetalle((v) => !v)}>
@@ -84,11 +101,11 @@ function ItemImportacion({ t, saliendo }) {
   );
 }
 
-function ItemSistema({ t, saliendo }) {
+function ItemSistema({ t, saliendo, onQuitar, onReintentar }) {
   const [detalle, setDetalle] = useState(false);
   const medible = typeof t.pct === "number";
   const pct = Math.round(t.pct ?? 0);
-  const sub = t.estado === "cargando" ? (medible ? `${pct}%` : "En curso") : ESTADO_TEXTO[t.estado] ?? "Completada";
+  const sub = t.estado === "cargando" ? (t.intento > 1 ? `Reintentando · intento ${t.intento} de ${INTENTOS_MAX}` : medible ? `${pct}%` : "En curso") : ESTADO_TEXTO[t.estado] ?? "Completada";
   return (
     <li className={`imp-item imp-item--${t.estado} imp-item--sistema${saliendo ? " is-saliendo" : ""}`}>
       <div className="imp-item__fila">
@@ -97,6 +114,7 @@ function ItemSistema({ t, saliendo }) {
           <span className="imp-item__nombre" title={t.titulo}>{t.titulo}</span>
           <span className="imp-item__tipo">{sub}</span>
         </div>
+        <Acciones t={t} onQuitar={onQuitar} onReintentar={onReintentar} />
       </div>
       {t.estado === "cargando"
         ? (medible ? <Barra pct={pct} etiqueta={t.titulo} /> : <Barra indeterminada etiqueta={t.titulo} />)
@@ -173,9 +191,8 @@ function ModalSalida({ activas, onResolver }) {
   );
 }
 
-// Cuánto se ve una tarea terminada (panel maximizado) antes de irse sola; los errores un poco más para leerlos
-const VISIBLE_OK_MS = 1400;
-const VISIBLE_ERROR_MS = 3500;
+// Una tarea exitosa se ve 3 s antes de irse sola. Las que tienen error no se van: solo con la X o "Reintentar".
+const AUTO_QUITAR_MS = 3000;
 const SALIDA_ITEM_MS = 320;
 const avanceDe = (t) => {
   if (t.estado !== "cargando") return 100;
@@ -186,7 +203,7 @@ const avanceDe = (t) => {
 
 // Panel flotante abajo a la derecha (estilo Drive). Vive dentro del router (RootLayout) para poder navegar a una simulación.
 export default function PanelTareas() {
-  const { tareas, quitar, vaciarTerminadas, descartarSimulacion, salida, tareasActivas, resolverSalida } = useTareas();
+  const { tareas, quitar, reintentar, vaciarTerminadas, descartarSimulacion, salida, tareasActivas, resolverSalida } = useTareas();
   const navigate = useNavigate();
   const location = useLocation();
   const [minimizado, setMinimizado] = useState(false);
@@ -194,7 +211,6 @@ export default function PanelTareas() {
   const [itemsSaliendo, setItemsSaliendo] = useState(() => new Set());
   const timers = useRef(new Map());
   const enCurso = tareas.filter((t) => t.estado === "cargando").length;
-  const haySimulaciones = tareas.some((t) => t.clase === "simulacion");
   const huboTareas = useRef(false);
   const clave = (t) => `${t.clase}:${t.id}`;
 
@@ -205,18 +221,18 @@ export default function PanelTareas() {
     huboTareas.current = tareas.length > 0;
   }, [tareas.length, enCurso, saliendo]);
 
-  // Maximizado y con otras tareas aún en el panel: cada terminada se va sola al toque (con animación)
-  const terminadas = tareas.filter((t) => t.clase !== "simulacion" && t.estado !== "cargando");
-  const firmaTerminadas = terminadas.map((t) => `${clave(t)}|${t.estado}`).join(",");
+  // Exitosas (las simulaciones y las que tienen error no se quitan solas)
+  const quitables = tareas.filter((t) => t.clase !== "simulacion" && t.estado !== "cargando" && !esPersistente(t));
+  const firmaQuitables = quitables.map((t) => `${clave(t)}|${t.estado}`).join(",");
+
+  // Panel maximizado: cada tarea exitosa se va sola a los 3 s (con animación), haya otras corriendo o no
   useEffect(() => {
-    const individual = !minimizado && (enCurso > 0 || haySimulaciones);
-    const vivas = new Set(terminadas.map(clave));
-    timers.current.forEach((t, k) => { if (!vivas.has(k) || !individual) { clearTimeout(t); timers.current.delete(k); } });
-    if (!individual) return;
-    terminadas.forEach((t) => {
+    const vivas = new Set(quitables.map(clave));
+    timers.current.forEach((t, k) => { if (!vivas.has(k) || minimizado) { clearTimeout(t); timers.current.delete(k); } });
+    if (minimizado) return;
+    quitables.forEach((t) => {
       const k = clave(t);
       if (timers.current.has(k)) return;
-      const espera = t.estado === "ok" ? VISIBLE_OK_MS : VISIBLE_ERROR_MS;
       timers.current.set(k, setTimeout(() => {
         setItemsSaliendo((prev) => new Set(prev).add(k));
         timers.current.set(k, setTimeout(() => {
@@ -224,28 +240,22 @@ export default function PanelTareas() {
           quitar(t);
           setItemsSaliendo((prev) => { const sig = new Set(prev); sig.delete(k); return sig; });
         }, SALIDA_ITEM_MS));
-      }, espera));
+      }, AUTO_QUITAR_MS));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [firmaTerminadas, minimizado, enCurso, haySimulaciones, quitar]);
+  }, [firmaQuitables, minimizado, quitar]);
   useEffect(() => () => timers.current.forEach((t) => clearTimeout(t)), []);
 
-  // Todo terminó. Maximizado: se cierra rápido y sale. Minimizado: sale. Con simulaciones el panel se queda.
-  const hayError = terminadas.some((t) => t.estado !== "ok");
+  // Panel minimizado y todas las tareas terminadas: empieza la cuenta de 3 s y se van solo las exitosas.
+  // Si no queda nada más que mostrar, el panel sale con animación.
   useEffect(() => {
-    if (tareas.length === 0 || enCurso > 0 || !terminadas.length) return undefined;
-    if (haySimulaciones) {
-      if (!minimizado) return undefined; // maximizado: las quita la regla individual
-      const t = setTimeout(vaciarTerminadas, 900);
-      return () => clearTimeout(t);
-    }
-    const espera = minimizado ? 700 : (hayError ? VISIBLE_ERROR_MS : VISIBLE_OK_MS);
-    const t1 = setTimeout(() => setMinimizado(true), espera);
-    const t2 = setTimeout(() => setSaliendo(true), espera + (minimizado ? 0 : 300));
-    const t3 = setTimeout(() => { vaciarTerminadas(); setSaliendo(false); }, espera + (minimizado ? 0 : 300) + 340);
-    return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); };
+    if (!minimizado || tareas.length === 0 || enCurso > 0 || quitables.length === 0) return undefined;
+    const sale = tareas.length === quitables.length;
+    const t1 = setTimeout(() => { if (sale) setSaliendo(true); }, AUTO_QUITAR_MS);
+    const t2 = setTimeout(() => { vaciarTerminadas(); setSaliendo(false); }, AUTO_QUITAR_MS + (sale ? 340 : 0));
+    return () => { clearTimeout(t1); clearTimeout(t2); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tareas.length, enCurso, haySimulaciones, hayError, firmaTerminadas, vaciarTerminadas]);
+  }, [minimizado, tareas.length, enCurso, firmaQuitables, vaciarTerminadas]);
 
   const rutaDe = (t) => `${BASE_SIMULACION}/${t.id}`;
   // "Ver" muestra la simulación tal como está (si tenía su Dashboard abierto, se abre actualizado)
@@ -275,11 +285,11 @@ export default function PanelTareas() {
           <ul className="imp-lista">
             {tareas.map((t) => {
               const k = clave(t);
-              if (t.clase === "importacion") return <ItemImportacion key={k} t={t} saliendo={itemsSaliendo.has(k)} />;
+              if (t.clase === "importacion") return <ItemImportacion key={k} t={t} saliendo={itemsSaliendo.has(k)} onQuitar={() => quitar(t)} onReintentar={() => reintentar(t)} />;
               if (t.clase === "simulacion") {
                 return <ItemSimulacion key={k} t={t} abierta={location.pathname === rutaDe(t)} onVer={() => verSimulacion(t)} onDescartar={() => descartar(t)} />;
               }
-              return <ItemSistema key={k} t={t} saliendo={itemsSaliendo.has(k)} />;
+              return <ItemSistema key={k} t={t} saliendo={itemsSaliendo.has(k)} onQuitar={() => quitar(t)} onReintentar={() => reintentar(t)} />;
             })}
           </ul>
         </div>

@@ -1,4 +1,4 @@
-import { suscribir, esperarConexion, normalizarEstado } from "./stompClient";
+import { suscribir, esperarConexion, normalizarEstado, alPerderConexion, conexionPerdida } from "./stompClient";
 
 /**
  * Seguimiento de tareas en segundo plano del server (importaciones, exportaciones).
@@ -39,16 +39,36 @@ export function crearSeguidor(prefijoProgreso, prefijoEstado) {
   /**
    * Promesa que se resuelve con el estado final (DETENIDO). Si el server no publica nada en
    * 'silencioMs', se resuelve con estadoFinalizacion "DESCONOCIDO" (para no colgar la pantalla).
+   * Si el WebSocket se pierde y no logra reconectar, se rechaza con codigo "CONEXION_PERDIDA" (la tarea ya fue aceptada
+   * por el server: ahí no corre timeout, solo importa el estado del WebSocket).
    */
   function esperar(id, onProgreso, silencioMs = 20000) {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       let timer = null;
       let terminado = false;
       let quitarExactas = [];
+      let quitarPerdida = () => {};
+      const limpiar = () => {
+        terminado = true;
+        clearTimeout(timer);
+        quitarPerdida();
+        quitarExactas.forEach((q) => q());
+        esperas.get(id)?.delete(espera);
+        estados.delete(id);
+        progresos.delete(id);
+      };
+      const perder = () => {
+        if (terminado) return;
+        limpiar();
+        const e = new Error("Se perdió la conexión en tiempo real con el servidor.");
+        e.codigo = "CONEXION_PERDIDA";
+        reject(e);
+      };
       const terminar = (estado) => {
         if (terminado) return;
         terminado = true;
         clearTimeout(timer);
+        quitarPerdida();
         quitarExactas.forEach((q) => q());
         esperas.get(id)?.delete(espera);
         estados.delete(id);
@@ -70,6 +90,8 @@ export function crearSeguidor(prefijoProgreso, prefijoEstado) {
         suscribir(`${prefijoEstado}${id}`, (cuerpo) => espera.onEstado(normalizarEstado(cuerpo))),
         ...(prefijoProgreso ? [suscribir(`${prefijoProgreso}${id}`, (cuerpo) => espera.onProgreso(cuerpo))] : []),
       ];
+      quitarPerdida = alPerderConexion((estado) => { if (estado === "perdida") perder(); });
+      if (conexionPerdida()) { perder(); return; }
       reiniciarTimer();
       // Mensajes que llegaron antes de que conociéramos el id
       if (progresos.has(id)) espera.onProgreso(progresos.get(id));

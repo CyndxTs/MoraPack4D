@@ -103,7 +103,7 @@ export default function Eventos() {
           onConfirmar={() => {
             const ev = modal.deshabilitar;
             setModal(null);
-            conTarea({ titulo: `Deshabilitando el evento ${ev.codigo}` }, () => deshabilitarEvento(ev.codigo)).then(refrescar).catch(() => {});
+            conTarea({ titulo: `Deshabilitando el evento ${ev.codigo}`, despues: refrescar }, () => deshabilitarEvento(ev.codigo)).catch(() => {});
           }} />
       )}
     </PaginaGestion>

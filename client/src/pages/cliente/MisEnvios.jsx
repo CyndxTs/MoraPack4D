@@ -78,8 +78,7 @@ export default function MisEnvios() {
     const p = porCancelar;
     setPorCancelar(null);
     if (elegido === p.codigo) setElegido(null);
-    conTarea({ titulo: `Cancelando el pedido ${p.codigo}` }, () => cancelarMiPedido(p.codigo))
-      .then(() => refrescarPedidosEnCurso())
+    conTarea({ titulo: `Cancelando el pedido ${p.codigo}`, despues: () => refrescarPedidosEnCurso() }, () => cancelarMiPedido(p.codigo))
       .catch(() => {});
   };
 
