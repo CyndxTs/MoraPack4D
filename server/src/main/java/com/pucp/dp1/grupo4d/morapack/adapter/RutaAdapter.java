@@ -13,6 +13,7 @@ import com.pucp.dp1.grupo4d.morapack.model.entity.VueloEntity;
 import com.pucp.dp1.grupo4d.morapack.service.model.RutaService;
 import com.pucp.dp1.grupo4d.morapack.util.G4DUtility;
 import org.springframework.stereotype.Component;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.*;
 
 @Component
@@ -20,8 +21,8 @@ public class RutaAdapter {
     private final RutaService rutaService;
     private final AeropuertoAdapter aeropuertoAdapter;
     private final VueloAdapter vueloAdapter;
-    private final Map<String, Map<String, Ruta>> poolAlgorithm = new HashMap<>();
-    private final Map<String, Map<String, RutaEntity>> poolEntity = new HashMap<>();
+    private final Map<String, Map<String, Ruta>> poolAlgorithm = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, RutaEntity>> poolEntity = new ConcurrentHashMap<>();
 
     public RutaAdapter(AeropuertoAdapter aeropuertoAdapter, VueloAdapter vueloAdapter, RutaService rutaService) {
         this.aeropuertoAdapter = aeropuertoAdapter;

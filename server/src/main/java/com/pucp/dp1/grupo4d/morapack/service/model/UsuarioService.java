@@ -6,6 +6,7 @@
 
 package com.pucp.dp1.grupo4d.morapack.service.model;
 
+import com.pucp.dp1.grupo4d.morapack.security.SesionActual;
 import com.pucp.dp1.grupo4d.morapack.mapper.UsuarioMapper;
 import com.pucp.dp1.grupo4d.morapack.model.dto.DTO;
 import com.pucp.dp1.grupo4d.morapack.model.dto.UsuarioDTO;
@@ -112,8 +113,8 @@ public class UsuarioService {
         return c != null && usuarioRepository.existsByCorreo(c);
     }
 
-    public List<UsuarioEntity> findAllClientesInRangeByScenario(LocalDateTime fechaHoraInicio, LocalDateTime fechaHoraFin, String tipoEscenario, List<String> codOrigenes) {
-        return usuarioRepository.findAllClientesInRangeByScenario(fechaHoraInicio, fechaHoraFin, tipoEscenario, codOrigenes);
+    public List<UsuarioEntity> findAllClientesInRangeByScenario(String espacio, LocalDateTime fechaHoraInicio, LocalDateTime fechaHoraFin, String tipoEscenario, List<String> codOrigenes) {
+        return usuarioRepository.findAllClientesInRangeByScenario(espacio, fechaHoraInicio, fechaHoraFin, tipoEscenario, codOrigenes);
     }
 
     public long contarPedidos(UsuarioEntity usuario) {
@@ -188,11 +189,16 @@ public class UsuarioService {
     }
 
     // ---------- Listados ----------
+    // El trabajador elige clientes de su espacio: en la demo, el de la demo; en el real, los reales. El administrador ve todos.
+    private static Boolean soloDemo(TipoUsuario rolForzado) {
+        return (rolForzado == TipoUsuario.CLIENTE) ? SesionActual.esDemo() : null;
+    }
+
     public ListResponse listar(ListRequest request, TipoUsuario rol) {
         Pageable pageable = G4DUtility.Convertor.toAdmissible(request.getPagina(), request.getTamanio(), Sort.Order.asc("codigo"));
         String r = (rol != null) ? rol.toString() : null;
         List<DTO> dtos = new ArrayList<>();
-        usuarioRepository.findAllByAttributes(r, null, null, null, null, null, null, pageable).getContent().forEach(u -> dtos.add(usuarioMapper.toDTO(u)));
+        usuarioRepository.findAllByAttributes(soloDemo(rol), r, null, null, null, null, null, null, pageable).getContent().forEach(u -> dtos.add(SesionActual.esDemo() ? usuarioMapper.toDTOOculto(u) : usuarioMapper.toDTO(u)));
         return new ListResponse(true, String.format("Usuarios listados correctamente! ('%d')", dtos.size()), dtos);
     }
 
@@ -208,10 +214,24 @@ public class UsuarioService {
         String estado = G4DUtility.Convertor.toAdmissibleEnumString(modelo.getEstado(), EstadoUsuario.class);
         String pais = G4DUtility.Convertor.toAdmissible(modelo.getPais());
         List<DTO> dtos = new ArrayList<>();
-        org.springframework.data.domain.Page<UsuarioEntity> pagina = usuarioRepository.findAllByAttributes(rol, codigo, nombres, apellidos, correo, estado, pais, pageable);
-        pagina.getContent().forEach(u -> dtos.add(usuarioMapper.toDTO(u)));
+        org.springframework.data.domain.Page<UsuarioEntity> pagina = usuarioRepository.findAllByAttributes(soloDemo(rolForzado), rol, codigo, nombres, apellidos, correo, estado, pais, pageable);
+        pagina.getContent().forEach(u -> dtos.add(SesionActual.esDemo() ? usuarioMapper.toDTOOculto(u) : usuarioMapper.toDTO(u)));
         ListResponse response = new ListResponse(true, String.format("Usuarios filtrados correctamente! ('%d')", dtos.size()), dtos);
         response.setTotal(pagina.getTotalElements());
         return response;
+    }
+
+    // Cliente de las cuentas demo: todos los pedidos de operación de una demo son suyos
+    public String codigoDeClienteDemo() {
+        return usuarioRepository.findFirstByEsDemoTrueAndRol(TipoUsuario.CLIENTE).map(UsuarioEntity::getCodigo).orElseThrow(() -> new G4DException("No hay una cuenta de cliente demo."));
+    }
+
+    // Un administrador que no sea él, habilitado y real: siempre debe quedar uno
+    public boolean hayOtroAdministrador(Integer idUsuario) {
+        return usuarioRepository.countOtrosAdministradores(idUsuario) > 0;
+    }
+
+    public List<UsuarioEntity> enBaja() {
+        return usuarioRepository.findAllByEnBajaTrueAndEliminadoFalse();
     }
 }

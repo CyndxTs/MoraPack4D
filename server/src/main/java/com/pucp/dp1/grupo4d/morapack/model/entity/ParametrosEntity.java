@@ -77,16 +77,16 @@ public class ParametrosEntity {
     private Double factorDeLejania = 0.0085;
 
     @Column(name = "replanificacion_automatica", nullable = false)
-    private Boolean replanificacionAutomatica = false;
+    private Boolean replanificacionAutomatica = true;
 
     @Column(name = "replanificar_al_registrar_pedido", nullable = false)
-    private Boolean replanificarAlRegistrarPedido = false;
+    private Boolean replanificarAlRegistrarPedido = true;
 
     @Column(name = "replanificar_al_registrar_evento", nullable = false)
-    private Boolean replanificarAlRegistrarEvento = false;
+    private Boolean replanificarAlRegistrarEvento = true;
 
     @Column(name = "minutos_espera_replanificacion", nullable = false)
-    private Integer minutosEsperaReplanificacion = 15;
+    private Integer minutosEsperaReplanificacion = 10;
 
     @Column(name = "minutos_umbral_replanificacion", nullable = false)
     private Integer minutosUmbralReplanificacion = 5;
@@ -104,16 +104,58 @@ public class ParametrosEntity {
     private Integer maxSimulacionesUsuario = 3;
 
     @Column(name = "max_importaciones_usuario", nullable = false)
-    private Integer maxImportacionesUsuario = 5;
+    private Integer maxImportacionesUsuario = 3;
 
     @Column(name = "max_exportaciones_usuario", nullable = false)
-    private Integer maxExportacionesUsuario = 5;
+    private Integer maxExportacionesUsuario = 3;
 
     @Column(name = "precio_producto", nullable = false, precision = 10, scale = 2)
     private java.math.BigDecimal precioProducto = new java.math.BigDecimal("69.67");
 
     @Column(name = "max_pedidos_en_curso_cliente", nullable = false)
-    private Integer maxPedidosEnCursoCliente = 10;
+    private Integer maxPedidosEnCursoCliente = 5;
+
+    @Column(name = "dias_conservacion", nullable = false)
+    private Integer diasConservacion = 7;
+
+    @Column(name = "alerta_almacen_amarillo", nullable = false)
+    private Integer alertaAlmacenAmarillo = 50;
+
+    @Column(name = "alerta_almacen_rojo", nullable = false)
+    private Integer alertaAlmacenRojo = 85;
+
+    @Column(name = "alerta_vuelo_amarillo", nullable = false)
+    private Integer alertaVueloAmarillo = 50;
+
+    @Column(name = "alerta_vuelo_rojo", nullable = false)
+    private Integer alertaVueloRojo = 85;
+
+    @Column(name = "max_fallos_sesion", nullable = false)
+    private Integer maxFallosSesion = 3;
+
+    @Column(name = "minutos_bloqueo_sesion", nullable = false)
+    private Integer minutosBloqueoSesion = 10;
+
+    @Column(name = "demo_activa", nullable = false)
+    private Boolean demoActiva = true;
+
+    @Column(name = "max_demos", nullable = false)
+    private Integer maxDemos = 3;
+
+    @Column(name = "horas_borrar_demo", nullable = false)
+    private Integer horasBorrarDemo = 24;
+
+    @Column(name = "max_pedidos_demo", nullable = false)
+    private Integer maxPedidosDemo = 1000;
+
+    @Column(name = "max_eventos_demo", nullable = false)
+    private Integer maxEventosDemo = 200;
+
+    @Column(name = "max_productos_pedido", nullable = false)
+    private Integer maxProductosPedido = 999;
+
+    @Column(name = "horas_limite_cancelacion", nullable = false)
+    private Integer horasLimiteCancelacion = 1;
 
     @Transient
     private List<String> codOrigenes = new ArrayList<>();
@@ -201,4 +243,33 @@ public class ParametrosEntity {
     public void setPrecioProducto(java.math.BigDecimal precioProducto) { this.precioProducto = precioProducto; }
     public Integer getMaxPedidosEnCursoCliente() { return maxPedidosEnCursoCliente; }
     public void setMaxPedidosEnCursoCliente(Integer maxPedidosEnCursoCliente) { this.maxPedidosEnCursoCliente = maxPedidosEnCursoCliente; }
+
+    public Integer getDiasConservacion() { return diasConservacion; }
+    public void setDiasConservacion(Integer diasConservacion) { this.diasConservacion = diasConservacion; }
+    public Integer getAlertaAlmacenAmarillo() { return alertaAlmacenAmarillo; }
+    public void setAlertaAlmacenAmarillo(Integer alertaAlmacenAmarillo) { this.alertaAlmacenAmarillo = alertaAlmacenAmarillo; }
+    public Integer getAlertaAlmacenRojo() { return alertaAlmacenRojo; }
+    public void setAlertaAlmacenRojo(Integer alertaAlmacenRojo) { this.alertaAlmacenRojo = alertaAlmacenRojo; }
+    public Integer getAlertaVueloAmarillo() { return alertaVueloAmarillo; }
+    public void setAlertaVueloAmarillo(Integer alertaVueloAmarillo) { this.alertaVueloAmarillo = alertaVueloAmarillo; }
+    public Integer getAlertaVueloRojo() { return alertaVueloRojo; }
+    public void setAlertaVueloRojo(Integer alertaVueloRojo) { this.alertaVueloRojo = alertaVueloRojo; }
+    public Integer getMaxFallosSesion() { return maxFallosSesion; }
+    public void setMaxFallosSesion(Integer maxFallosSesion) { this.maxFallosSesion = maxFallosSesion; }
+    public Integer getMinutosBloqueoSesion() { return minutosBloqueoSesion; }
+    public void setMinutosBloqueoSesion(Integer minutosBloqueoSesion) { this.minutosBloqueoSesion = minutosBloqueoSesion; }
+    public Boolean getDemoActiva() { return demoActiva; }
+    public void setDemoActiva(Boolean demoActiva) { this.demoActiva = demoActiva; }
+    public Integer getMaxDemos() { return maxDemos; }
+    public void setMaxDemos(Integer maxDemos) { this.maxDemos = maxDemos; }
+    public Integer getHorasBorrarDemo() { return horasBorrarDemo; }
+    public void setHorasBorrarDemo(Integer horasBorrarDemo) { this.horasBorrarDemo = horasBorrarDemo; }
+    public Integer getMaxPedidosDemo() { return maxPedidosDemo; }
+    public void setMaxPedidosDemo(Integer maxPedidosDemo) { this.maxPedidosDemo = maxPedidosDemo; }
+    public Integer getMaxEventosDemo() { return maxEventosDemo; }
+    public void setMaxEventosDemo(Integer maxEventosDemo) { this.maxEventosDemo = maxEventosDemo; }
+    public Integer getMaxProductosPedido() { return maxProductosPedido; }
+    public void setMaxProductosPedido(Integer maxProductosPedido) { this.maxProductosPedido = maxProductosPedido; }
+    public Integer getHorasLimiteCancelacion() { return horasLimiteCancelacion; }
+    public void setHorasLimiteCancelacion(Integer horasLimiteCancelacion) { this.horasLimiteCancelacion = horasLimiteCancelacion; }
 }

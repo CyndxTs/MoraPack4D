@@ -10,7 +10,7 @@ import "./navbar.scss";
  * 'publica': en la portada se superpone al hero y se vuelve sólida al hacer scroll.
  */
 export default function Navbar({ items = [], usuario = null, onLogout, mostrarLogin = false, cuenta = null, publica = false }) {
-  const { abrirAuth } = useAuth();
+  const { abrirAuth, codigoDemo } = useAuth();
   const location = useLocation();
   const [abierto, setAbierto] = useState(false);
   const [solida, setSolida] = useState(!publica);
@@ -73,7 +73,7 @@ export default function Navbar({ items = [], usuario = null, onLogout, mostrarLo
                   <span className="nav-usuario__avatar" aria-hidden="true">{iniciales || "·"}</span>
                   <span className="nav-usuario__texto">
                     <span className="nav-usuario__nombre">{usuario.nombres} {usuario.apellidos ?? ""}</span>
-                    <span className="nav-usuario__rol">{ETIQUETA_ROL[usuario.tipoUsuario] ?? usuario.tipoUsuario}</span>
+                    <span className="nav-usuario__rol">{ETIQUETA_ROL[usuario.tipoUsuario] ?? usuario.tipoUsuario}{codigoDemo && " · Demo"}</span>
                   </span>
                 </button>
                 {menuUsuario && (

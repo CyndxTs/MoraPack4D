@@ -3,7 +3,7 @@
 
 .gestion {
   min-height: calc(100vh - var(--nav-height));
-  padding: 28px 32px 48px;
+  padding: 28px 32px 140px; // deja ver la última tabla con el panel de tareas abierto
   max-width: 1480px;
   margin: 0 auto;
   @media (max-width: 700px) { padding: 20px 16px 40px; }
@@ -57,13 +57,28 @@
   &__limpiar { border: 0; background: none; color: var(--tinta-3); font: inherit; font-size: 0.85rem; cursor: pointer; &:hover { color: #fff; text-decoration: underline; } }
   &__resumen { margin-left: auto; font-size: 0.85rem; color: var(--tinta-3); font-variant-numeric: tabular-nums; }
 
+  // Panel: los campos llenan la fila y se centran junto con sus botones, haya uno o cinco
   &__panel {
-    margin-top: 12px; padding: 18px;
-    border: 1px solid var(--trazo); border-radius: var(--radio-l); background: var(--marino);
+    margin-top: 12px; padding: 20px 20px 18px;
+    border: 1px solid var(--trazo); border-radius: var(--radio-l);
+    background: radial-gradient(70% 120% at 50% 0%, rgba(120, 198, 255, 0.07), transparent 70%), var(--marino);
     transform-origin: top center; animation: panel-abre 180ms var(--ease-out);
   }
-  &__campos { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px 16px; }
-  &__pie { display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+  &__campos {
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 16px 20px;
+    > .campo { flex: 1 1 200px; max-width: 420px; }
+    > .campo--par { flex: 1.2 1 290px; }
+    > .campo--seg { flex: 1 1 auto; max-width: min(100%, 520px); }
+    .segmentado {
+      display: flex; width: 100%; height: 40px; overflow-x: auto; scrollbar-width: none; background: var(--abismo);
+      button { flex: 1 0 auto; padding: 0 14px; white-space: nowrap; }
+    }
+  }
+  &__pie {
+    display: flex; justify-content: center; gap: 10px; margin-top: 18px; padding-top: 16px;
+    border-top: 1px solid var(--trazo-suave);
+    .boton { min-width: 140px; justify-content: center; }
+  }
 }
 @keyframes panel-abre { from { opacity: 0; transform: translateY(-4px) scaleY(0.98); } to { opacity: 1; transform: none; } }
 
@@ -88,7 +103,22 @@
     &:focus { border-color: var(--cielo); box-shadow: 0 0 0 3px rgba(120, 198, 255, 0.14); }
     &:disabled { opacity: 0.55; }
   }
-  > select { cursor: pointer; }
+  // Flecha propia: la nativa cambia con el sistema y desentona
+  > select {
+    cursor: pointer; appearance: none; padding-right: 36px; text-overflow: ellipsis;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M5 8l5 5 5-5' fill='none' stroke='%23A7B6DA' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 12px center; background-size: 14px;
+  }
+  &__par {
+    display: grid; grid-template-columns: 1.4fr 1fr; gap: 8px;
+    input {
+      width: 100%; min-width: 0; height: 40px; padding: 0 12px;
+      border: 1px solid var(--trazo); border-radius: 10px; background: var(--marino-2); color: var(--tinta); font: inherit; font-size: 0.92rem; outline: 0;
+      transition: border-color 160ms ease, box-shadow 160ms ease;
+      &:focus { border-color: var(--cielo); box-shadow: 0 0 0 3px rgba(120, 198, 255, 0.14); }
+      &:disabled { opacity: 0.55; }
+    }
+  }
   .custom-dropdown { width: 100%; }
 }
 .campos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; @media (max-width: 560px) { grid-template-columns: 1fr; } }
@@ -330,10 +360,11 @@ details.avanzado {
     > div { min-height: 0; overflow: hidden; }
   }
   &.is-abierta &__cuerpo { grid-template-rows: 1fr; > div { overflow: visible; padding-top: 8px; } }
-  .range-input { width: 74px; flex: none; font-variant-numeric: tabular-nums; }
-  .range-slider { max-width: none; }
 }
-.campos--param { margin-top: 10px; gap: 18px 28px; }
+.campos--param { margin-top: 10px; gap: 22px 32px; }
+.campos--param + .interruptor, .sub-param + .interruptor { margin-top: 14px; border-top: 1px solid var(--trazo-suave); }
+.interruptor + .campos--param { padding-top: 12px; border-top: 1px solid var(--trazo-suave); }
+.campos__nota { grid-column: 1 / -1; margin: 4px 0 -6px; padding-top: 14px; border-top: 1px solid var(--trazo-suave); font-size: 0.84rem; color: var(--tinta-2); }
 .sub-param {
   margin: 0 0 6px 14px; padding: 2px 0 8px 16px; border-left: 2px solid rgba(120, 198, 255, 0.25);
   animation: panel-abre 180ms var(--ease-out);
@@ -357,3 +388,43 @@ details.avanzado {
   &:hover { border-color: rgba(229, 115, 128, 0.7); background: rgba(229, 115, 128, 0.24); color: #FFC2C8; }
   &:disabled { background: transparent; border-color: rgba(229, 115, 128, 0.25); color: #B9848A; opacity: 0.5; &:hover { background: transparent; color: #B9848A; border-color: rgba(229, 115, 128, 0.25); } }
 }
+
+.estado-baja { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 3px; small { font-size: 0.74rem; color: var(--tinta-3); } }
+// Segunda tabla de una misma pantalla
+.gestion__seccion {
+  margin-top: 40px; padding-top: 28px; border-top: 1px solid var(--trazo);
+  > header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 16px; }
+  h2 { font-size: 1.3rem; font-weight: 720; letter-spacing: -0.015em; }
+  header p { margin: 4px 0 0; color: var(--tinta-2); max-width: 70ch; font-size: 0.92rem; }
+}
+
+// Botones de fila de ancho parejo; el que tiene un cambio en curso queda en su sitio, encendido y sin acción
+.accion-tabla--fija { min-width: 98px; }
+.accion-tabla--en-cambio:disabled {
+  opacity: 1; cursor: default; color: var(--ambar); border-color: rgba(255, 181, 71, 0.4); background: rgba(255, 181, 71, 0.1);
+  &:hover { color: var(--ambar); border-color: rgba(255, 181, 71, 0.4); background: rgba(255, 181, 71, 0.1); }
+}
+
+// Capa sobre un modal (límite de importaciones): tapa el contenido sin cerrarlo
+.modal2__panel { position: relative; }
+.modal2__capa {
+  position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; padding: 24px;
+  border-radius: var(--radio-l); background: rgba(8, 16, 40, 0.88); backdrop-filter: blur(2px);
+  animation: auth-fondo 160ms ease-out;
+  > div { max-width: 380px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  h3 { margin: 0; font-size: 1.05rem; font-weight: 700; }
+  p { margin: 0 0 6px; font-size: 0.9rem; line-height: 1.5; color: var(--tinta-2); }
+}
+
+// Parámetros mientras cargan: bloques grises con brillo, en la misma grilla que los campos
+.esq-parametros { display: flex; flex-direction: column; gap: 18px; }
+.esq {
+  display: block; border-radius: 6px;
+  background: linear-gradient(90deg, var(--marino-2), var(--marino-3), var(--marino-2)); background-size: 200% 100%;
+  animation: brillo 1.2s linear infinite;
+  &--texto { width: min(320px, 70%); height: 12px; margin-top: 8px; }
+  &--etiqueta { width: 55%; height: 11px; }
+  &--control { width: 100%; height: 34px; margin-top: 10px; border-radius: 10px; }
+}
+.esq-campo { display: flex; flex-direction: column; }
+@media (prefers-reduced-motion: reduce) { .esq { animation: none; } }

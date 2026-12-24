@@ -6,6 +6,8 @@
 
 package com.pucp.dp1.grupo4d.morapack.service;
 
+import com.pucp.dp1.grupo4d.morapack.service.model.EventoAeropuertoService;
+import com.pucp.dp1.grupo4d.morapack.security.SesionActual;
 import com.pucp.dp1.grupo4d.morapack.model.dto.AeropuertoDTO;
 import com.pucp.dp1.grupo4d.morapack.model.dto.DTO;
 import com.pucp.dp1.grupo4d.morapack.model.dto.PedidoDTO;
@@ -30,16 +32,19 @@ import java.util.*;
 // Lo que ve y hace un cliente: sus pedidos de operación, crear uno nuevo y cancelar los suyos
 @Service
 public class ClientePortalService {
-    public static final int MAX_PAQUETES = 999;
 
     private final PedidoService pedidoService;
     private final AeropuertoService aeropuertoService;
     private final ParametrosService parametrosService;
     private final G4DService g4dService;
+    private final ProcesosService procesosService;
+    private final EventoAeropuertoService eventoAeropuertoService;
     private final com.pucp.dp1.grupo4d.morapack.service.model.UsuarioService usuarioService;
 
-    public ClientePortalService(PedidoService pedidoService, AeropuertoService aeropuertoService, ParametrosService parametrosService, G4DService g4dService,
+    public ClientePortalService(ProcesosService procesosService, EventoAeropuertoService eventoAeropuertoService, PedidoService pedidoService, AeropuertoService aeropuertoService, ParametrosService parametrosService, G4DService g4dService,
                                 com.pucp.dp1.grupo4d.morapack.service.model.UsuarioService usuarioService) {
+        this.procesosService = procesosService;
+        this.eventoAeropuertoService = eventoAeropuertoService;
         this.usuarioService = usuarioService;
         this.pedidoService = pedidoService;
         this.aeropuertoService = aeropuertoService;
@@ -64,20 +69,26 @@ public class ClientePortalService {
             dto.setEsSede(a.getEsSede());
             dtos.add(dto);
         }
+        eventoAeropuertoService.completar(dtos, SesionActual.espacio());
         dtos.sort(Comparator.comparing(d -> ((AeropuertoDTO) d).getCiudad()));
         return new ListResponse(true, "Aeropuertos listados correctamente!", dtos);
     }
 
     // Plazos de entrega vigentes (para explicarle al cliente cuándo llega su pedido)
     public Map<String, Object> condiciones() {
-        ParametrosEntity p = parametrosService.findById(1);
+        ParametrosEntity p = parametrosService.vigentes();
         Map<String, Object> r = new LinkedHashMap<>();
         r.put("maxDiasEntregaIntracontinental", p != null ? p.getMaxDiasEntregaIntracontinental() : 2);
         r.put("maxDiasEntregaIntercontinental", p != null ? p.getMaxDiasEntregaIntercontinental() : 3);
         r.put("maxHorasRecojo", p != null ? p.getMaxHorasRecojo() : 2.0);
-        r.put("maxPaquetes", MAX_PAQUETES);
+        r.put("maxPaquetes", p != null ? p.getMaxProductosPedido() : 999);
+        r.put("horasLimiteCancelacion", p != null ? p.getHorasLimiteCancelacion() : 1);
         r.put("precioProducto", p != null ? p.getPrecioProducto() : new java.math.BigDecimal("69.67"));
-        r.put("maxPedidosEnCurso", p != null ? p.getMaxPedidosEnCursoCliente() : 10);
+        r.put("alertaAlmacenAmarillo", p != null ? p.getAlertaAlmacenAmarillo() : 50);
+        r.put("alertaAlmacenRojo", p != null ? p.getAlertaAlmacenRojo() : 85);
+        r.put("alertaVueloAmarillo", p != null ? p.getAlertaVueloAmarillo() : 50);
+        r.put("alertaVueloRojo", p != null ? p.getAlertaVueloRojo() : 85);
+        r.put("maxPedidosEnCurso", p != null ? p.getMaxPedidosEnCursoCliente() : 5);
         return r;
     }
 
@@ -86,32 +97,30 @@ public class ClientePortalService {
     }
 
     public ListResponse pedidos(String codCliente, ListRequest request) {
-        return pedidoService.listarDeCliente(codCliente, request);
+        return pedidoService.listarDeCliente(codCliente, request, SesionActual.espacio());
     }
 
     public GenericResponse registrar(String codCliente, ClientOrderRequest request) {
         if (request == null || G4DUtility.Convertor.toAdmissible(request.getCodDestino()) == null) {
             throw new G4DException("Elige el destino del pedido.");
         }
-        Integer cantidad = request.getCantidadSolicitada();
-        if (cantidad == null || cantidad < 1 || cantidad > MAX_PAQUETES) {
-            throw new G4DException(String.format("La cantidad debe estar entre 1 y %d paquetes.", MAX_PAQUETES));
-        }
-        ParametrosEntity parametros = parametrosService.findById(1);
-        int maxEnCurso = (parametros != null && parametros.getMaxPedidosEnCursoCliente() != null) ? parametros.getMaxPedidosEnCursoCliente() : 10;
+        String espacio = SesionActual.espacio();
+        ParametrosEntity parametros = parametrosService.vigentes();
+        int maxEnCurso = (parametros != null && parametros.getMaxPedidosEnCursoCliente() != null) ? parametros.getMaxPedidosEnCursoCliente() : 5;
         var cliente = usuarioService.findByCodigo(codCliente).orElseThrow(() -> new G4DException("Tu cuenta no existe."));
-        if (pedidoService.contarEnCursoDeCliente(cliente.getId()) >= maxEnCurso) {
+        if (Boolean.TRUE.equals(cliente.getEnBaja())) throw new G4DException("Tu cuenta está en proceso de baja: reactívala para hacer pedidos nuevos.");
+        if (pedidoService.contarEnCursoDeCliente(espacio, cliente.getId()) >= maxEnCurso) {
             throw new G4DException(String.format("Ya tienes %d pedidos en curso, el máximo permitido. Podrás hacer otro cuando llegue alguno.", maxEnCurso));
         }
         PedidoDTO dto = new PedidoDTO();
         dto.setTipoEscenario(TipoEscenario.OPERACION.toString());
         dto.setCodCliente(codCliente);
         dto.setCodDestino(request.getCodDestino().trim().toUpperCase());
-        dto.setCantidadSolicitada(cantidad);
+        dto.setCantidadSolicitada(request.getCantidadSolicitada());
         dto.setFechaHoraGeneracion(G4DUtility.Convertor.toSqlString(LocalDateTime.now()));
-        PedidoEntity pedido = pedidoService.importar(G4DUtility.Generator.getUniqueString("CLI"), dto);
+        PedidoEntity pedido = pedidoService.importar(G4DUtility.Generator.getUniqueString("CLI"), dto, espacio);
         boolean entregado = Boolean.TRUE.equals(pedido.getFueAtendido());
-        if (!entregado) g4dService.programarReplanificacion(false);
+        if (!entregado) g4dService.programarReplanificacion(false, espacio);
         GenericResponse response = new GenericResponse(true, entregado
                 ? String.format("Pedido %s registrado y entregado en la sede de %s.", pedido.getCodigo(), pedido.getDestino().getCiudad())
                 : String.format("Pedido %s registrado. Te avisaremos su ruta en cuanto se planifique.", pedido.getCodigo()));
@@ -120,8 +129,6 @@ public class ClientePortalService {
     }
 
     public GenericResponse cancelar(String codCliente, String codigo) {
-        GenericResponse response = pedidoService.cancelarDeCliente(codigo, codCliente);
-        g4dService.programarReplanificacion(false);
-        return response;
+        return procesosService.cancelarPedidoDeCliente(codigo, codCliente);
     }
 }

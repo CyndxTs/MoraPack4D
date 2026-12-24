@@ -1,18 +1,14 @@
 .pie {
-  padding: 56px 0 28px;
+  position: relative; z-index: 1; // sobre las estelas del fondo
+  padding: 40px 0 32px;
   background: var(--abismo);
   border-top: 1px solid var(--trazo-suave);
   color: var(--tinta-2);
 
-  &__fila { display: flex; justify-content: space-between; align-items: flex-start; gap: 32px; flex-wrap: wrap; }
-  &__marca p { margin: 14px 0 0; max-width: 40ch; font-size: 0.92rem; }
+  &__fila { display: flex; justify-content: space-between; align-items: center; gap: 16px 32px; flex-wrap: wrap; }
   &__enlaces {
-    display: flex; gap: 24px; flex-wrap: wrap;
+    display: flex; gap: 8px 24px; flex-wrap: wrap;
     a { color: var(--tinta-2); font-size: 0.92rem; &:hover { color: #fff; } }
   }
-  &__creditos {
-    display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-    margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--trazo-suave);
-    font-size: 0.8rem; color: var(--tinta-3);
-  }
+  &__creditos { margin-top: 24px; font-size: 0.8rem; color: var(--tinta-3); }
 }

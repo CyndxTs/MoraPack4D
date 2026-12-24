@@ -3,6 +3,7 @@ import { Modal, Segmentado } from "../Gestion/Gestion";
 import { descargarReporte, enviarReportePorCorreo, pdfDe, previsualizarPdf, previsualizarReporte } from "../../api/escenarios";
 import { esperarEnvio, prepararSeguimientoDeEnvios } from "../../realtime/exportaciones";
 import { useNotify } from "../../notifications/NotificationContext";
+import { useAuth } from "../../auth/AuthContext";
 import "./reporte.scss";
 
 const FORMATOS = [{ value: "pdf", label: "PDF" }, { value: "txt", label: "Texto (.txt)" }];
@@ -16,6 +17,7 @@ const CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
  */
 export default function ReporteModal({ titulo = "Reporte", descripcion, archivo, aviso, onCerrar }) {
   const notify = useNotify();
+  const { codigoDemo } = useAuth(); // las demos no envían correos
   const [formato, setFormato] = useState("pdf");
   const [pdfUrl, setPdfUrl] = useState(null);
   const [texto, setTexto] = useState(null);
@@ -77,7 +79,7 @@ export default function ReporteModal({ titulo = "Reporte", descripcion, archivo,
   ) : (
     <>
       <button type="button" className="boton boton--fantasma" onClick={() => onCerrar({ enviado: false })}>Cerrar</button>
-      <button type="button" className="boton boton--fantasma" onClick={() => setModoCorreo(true)}>Enviar por correo</button>
+      {!codigoDemo && <button type="button" className="boton boton--fantasma" onClick={() => setModoCorreo(true)}>Enviar por correo</button>}
       <button type="button" className="boton boton--primario" onClick={descargar} disabled={descargando}>
         {descargando ? "Descargando..." : `Descargar ${formato === "pdf" ? "PDF" : "TXT"}`}
       </button>

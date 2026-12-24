@@ -1,4 +1,5 @@
-.portada { background: var(--abismo); overflow-x: clip; }
+// isolation: las estelas del fondo (z-index -1) quedan detrás del contenido y sobre el color de la página
+.portada { position: relative; isolation: isolate; background: var(--abismo); overflow-x: clip; }
 
 // ---------- Hero: el globo es el protagonista ----------
 .hero {
@@ -9,9 +10,7 @@
   justify-content: center;
   padding: calc(var(--nav-height) + 32px) 0 0;
   isolation: isolate;
-  background:
-    radial-gradient(900px 600px at 72% 45%, rgba(40, 90, 200, 0.22), transparent 70%),
-    var(--abismo);
+  background: radial-gradient(900px 600px at 72% 45%, rgba(40, 90, 200, 0.22), transparent 70%);
 
   &__globo {
     position: absolute;
@@ -116,74 +115,155 @@
   &__codigo { margin-left: auto; font-weight: 800; color: var(--ambar) !important; letter-spacing: 0.04em; }
 }
 
+// Los tres pasos comparten un ciclo de 9 s: nodo 1 · vuelo · nodo 2 · vuelo · nodo 3 · pausa.
+// Sin animación (o con "reducir movimiento") quedan todos encendidos y sin aviones.
+$ciclo: 9s;
 .proceso {
-  border-top: 1px solid var(--trazo-suave);
   &__ruta {
-    position: relative;
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 40px;
     margin: 0; padding: 0; list-style: none;
-    // La ruta que une los pasos
-    &::before {
-      content: "";
-      position: absolute; top: 21px; left: 22px; right: 22px;
-      border-top: 2px dashed rgba(255, 181, 71, 0.45);
-    }
   }
   &__paso {
     position: relative;
-    h3 { margin: 22px 0 8px; font-size: 1.25rem; }
+    h3 { margin: 24px 0 8px; font-size: 1.25rem; }
     p { margin: 0; color: var(--tinta-2); max-width: 34ch; }
   }
   &__nodo {
     position: relative;
     display: grid; place-items: center;
-    width: 44px; height: 44px; border-radius: 50%;
+    width: 48px; height: 48px; border-radius: 50%;
     font-weight: 800; color: #061026; background: var(--ambar);
-    box-shadow: 0 0 0 6px var(--abismo);
+    &::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--ambar); opacity: 0; }
+  }
+  // Tramo entre dos nodos: del borde de uno al borde del siguiente (la columna más su separación)
+  &__tramo {
+    position: absolute; top: 23px; left: 60px; width: calc(100% + 40px - 72px); height: 2px;
+    background: repeating-linear-gradient(90deg, rgba(255, 181, 71, 0.4) 0 7px, transparent 7px 15px);
+  }
+  &__estela {
+    position: absolute; inset: 0; border-radius: 2px; transform-origin: left center;
+    background: linear-gradient(90deg, rgba(255, 181, 71, 0.35), var(--ambar)); box-shadow: 0 0 14px rgba(255, 181, 71, 0.45);
+  }
+  &__vuelo {
+    position: absolute; inset: 0; opacity: 0;
+    svg { position: absolute; left: -12px; top: -11px; color: #FFD08A; filter: drop-shadow(0 0 7px rgba(255, 181, 71, 0.75)); }
   }
   &__cta { margin-top: 56px; }
+
+  .en-vista {
+    @each $n in (1, 2, 3) {
+      .proceso__paso--#{$n} .proceso__nodo { animation: nodo-#{$n} $ciclo var(--ease-out) infinite; }
+      .proceso__paso--#{$n} .proceso__nodo::after { animation: onda-#{$n} $ciclo linear infinite; }
+    }
+    @each $n in (1, 2) {
+      .proceso__paso--#{$n} .proceso__estela { animation: estela-#{$n} $ciclo linear infinite; }
+      .proceso__paso--#{$n} .proceso__vuelo { animation: vuelo-#{$n} $ciclo linear infinite; }
+    }
+  }
 }
+// Cuándo se enciende cada nodo y cuándo vuela cada avión (% del ciclo). Al 94 % todo se apaga para volver a empezar.
+@mixin nodo($nombre, $en) {
+  @keyframes nodo-#{$nombre} {
+    0%, #{$en} { background-color: #1A2748; color: var(--tinta-2); transform: none; }
+    #{$en + 3%} { background-color: var(--ambar); color: #061026; transform: scale(1.14); }
+    #{$en + 7%}, 94% { background-color: var(--ambar); color: #061026; transform: none; }
+    100% { background-color: #1A2748; color: var(--tinta-2); }
+  }
+  @keyframes onda-#{$nombre} {
+    0%, #{$en + 1%} { opacity: 0; transform: scale(1); }
+    #{$en + 3%} { opacity: 0.8; }
+    #{$en + 15%}, 100% { opacity: 0; transform: scale(2.1); }
+  }
+}
+@include nodo(1, 1%);
+@include nodo(2, 38%);
+@include nodo(3, 75%);
+@keyframes vuelo-1 { 0%, 8% { opacity: 0; transform: translateX(0); } 11% { opacity: 1; transform: translateX(6%); } 35% { opacity: 1; transform: translateX(94%); } 38%, 100% { opacity: 0; transform: translateX(100%); } }
+@keyframes vuelo-2 { 0%, 45% { opacity: 0; transform: translateX(0); } 48% { opacity: 1; transform: translateX(6%); } 72% { opacity: 1; transform: translateX(94%); } 75%, 100% { opacity: 0; transform: translateX(100%); } }
+@keyframes estela-1 { 0%, 8% { transform: scaleX(0); opacity: 1; } 11% { transform: scaleX(0.06); } 35% { transform: scaleX(0.94); } 38%, 94% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
+@keyframes estela-2 { 0%, 45% { transform: scaleX(0); opacity: 1; } 48% { transform: scaleX(0.06); } 72% { transform: scaleX(0.94); } 75%, 94% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
 
 .empresa {
-  &__fila { display: grid; grid-template-columns: 1fr 1fr; gap: 64px; align-items: center; }
-  &__texto { h2 { margin-bottom: 20px; } p { color: var(--tinta-2); max-width: 60ch; } }
-  &__foto img { width: 100%; border-radius: var(--radio-l); border: 1px solid var(--trazo-suave); }
+  &__fila { display: grid; grid-template-columns: 1fr 1fr; gap: 64px; align-items: stretch; }
+  &__texto { display: flex; flex-direction: column; justify-content: center; h2 { margin-bottom: 18px; } }
+  &__lead { margin: 0 0 28px; font-size: 1.15rem; line-height: 1.55; color: var(--tinta); max-width: 52ch; text-wrap: pretty; }
+  &__puntos {
+    margin: 0; display: grid; gap: 22px;
+    div { padding-left: 18px; border-left: 2px solid var(--ambar); }
+    div + div { border-color: var(--cielo); }
+    dt { margin-bottom: 4px; font-weight: 700; font-size: 1.02rem; }
+    dd { margin: 0; color: var(--tinta-2); max-width: 58ch; text-wrap: pretty; }
+  }
+  &__foto {
+    position: relative; min-height: 420px; overflow: hidden;
+    border-radius: var(--radio-l); border: 1px solid var(--trazo);
+    box-shadow: 0 40px 80px -40px rgba(40, 100, 220, 0.55);
+    img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 20%; transform: scale(1.08); transition: transform 1400ms var(--ease-out); }
+    // Tinte del cielo para que la foto pertenezca a la página
+    &::after { content: ""; position: absolute; inset: 0; background: linear-gradient(200deg, rgba(120, 198, 255, 0.1), transparent 45%, rgba(6, 11, 26, 0.5)); }
+  }
+  .en-vista &__foto img, .en-vista .empresa__foto img { transform: none; }
 }
 
 .equipo {
   padding-top: 72px;
   text-align: center;
-  h2 { margin-bottom: 32px; }
+  h2 { margin-bottom: 36px; }
   &__tarjeta {
+    --tono: var(--cielo);
+    --brillo: rgba(120, 198, 255, 0.13);
     position: relative;
     display: flex; flex-direction: column; align-items: center; gap: 4px;
-    width: 240px; padding: 22px 20px 20px;
-    border-radius: var(--radio-l); border: 1px solid rgba(120, 198, 255, 0.28);
-    background: radial-gradient(240px 130px at 50% 0%, rgba(120, 198, 255, 0.12), transparent 70%), var(--marino);
+    width: 248px; padding: 24px 20px 22px;
+    border-radius: var(--radio-l); border: 1px solid color-mix(in srgb, var(--tono) 30%, transparent);
+    background: radial-gradient(110% 80% at 50% 0%, var(--brillo), transparent 70%), var(--marino);
+    transition: transform 260ms var(--ease-out), border-color 200ms ease, box-shadow 260ms ease;
     strong { font-size: 1.2rem; font-variation-settings: "wdth" 112; }
     p { margin: 2px 0 0; color: var(--tinta-2); font-size: 0.9rem; }
     &--inversor {
-      width: 300px; margin: 0 auto;
-      border-color: rgba(255, 181, 71, 0.4);
-      background: radial-gradient(300px 150px at 50% 0%, rgba(255, 181, 71, 0.14), transparent 70%), var(--marino);
+      --tono: var(--ambar);
+      --brillo: rgba(255, 181, 71, 0.16);
+      width: 312px; margin: 0 auto;
       strong { font-size: 1.4rem; }
-      .equipo__rol { color: var(--ambar); }
-      .equipo__inicial { color: #241500; background: var(--ambar); }
+    }
+    @media (hover: hover) and (pointer: fine) {
+      &:hover {
+        transform: translateY(-4px); border-color: var(--tono);
+        box-shadow: 0 24px 50px -26px var(--tono);
+        .emblema__orbita { animation-duration: 3s; }
+      }
     }
   }
+  &__rol { font-size: 0.86rem; font-weight: 600; color: var(--tono); }
+  &__rutas { display: block; width: 808px; max-width: 100%; height: 72px; margin: 0 auto; overflow: visible; }
+  &__ruta { fill: none; stroke: rgba(120, 150, 220, 0.3); stroke-width: 1.5; stroke-dasharray: 4 6; }
+  &__pulso { fill: none; stroke: var(--ambar); stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 16 200; stroke-dashoffset: 17; }
+  .en-vista &__pulso, .en-vista .equipo__pulso { animation: pulso-ruta 3.6s cubic-bezier(0.5, 0, 0.3, 1) infinite; }
+  &__lista { display: flex; flex-wrap: wrap; justify-content: center; gap: 32px; margin: 0; padding: 0; list-style: none; }
+  // Al llegar el pulso, cada tarjeta se enciende un instante
+  .en-vista .equipo__lista .emblema__inicial { animation: recibe-pulso 3.6s ease-out infinite; }
+}
+@keyframes pulso-ruta { 0% { stroke-dashoffset: 17; } 62%, 100% { stroke-dashoffset: -101; } }
+@keyframes recibe-pulso { 0%, 52% { box-shadow: 0 0 0 0 rgba(255, 181, 71, 0); } 60% { box-shadow: 0 0 0 5px rgba(255, 181, 71, 0.5); } 88%, 100% { box-shadow: 0 0 0 13px rgba(255, 181, 71, 0); } }
+
+.emblema {
+  position: relative; display: grid; place-items: center; width: 84px; height: 84px; margin-bottom: 8px;
   &__inicial {
-    width: 52px; height: 52px; margin-bottom: 8px; border-radius: 50%;
-    display: grid; place-items: center;
-    font-size: 1rem; font-weight: 750; letter-spacing: 0.02em; color: #061026; background: var(--cielo);
+    display: grid; place-items: center; width: 54px; height: 54px; border-radius: 50%;
+    font-size: 1rem; font-weight: 750; letter-spacing: 0.02em; color: #061026; background: var(--tono);
   }
-  &__rol { font-size: 0.78rem; font-weight: 650; color: var(--cielo); text-transform: uppercase; letter-spacing: 0.08em; }
-  &__lista {
-    display: flex; flex-wrap: wrap; justify-content: center; gap: 16px;
-    margin: 20px 0 0; padding: 0; list-style: none;
+  &__orbita {
+    position: absolute; inset: 0; border-radius: 50%; border: 1px dashed color-mix(in srgb, var(--tono) 45%, transparent);
+    animation: orbita 9s linear infinite paused;
+    svg { position: absolute; left: calc(50% - 7.5px); top: -8px; color: var(--tono); }
   }
 }
+.en-vista .emblema__orbita { animation-play-state: running; }
+.equipo__lista li:nth-child(2) .emblema__orbita { animation-delay: -3s; }
+.equipo__lista li:nth-child(3) .emblema__orbita { animation-delay: -6s; }
+@keyframes orbita { to { transform: rotate(360deg); } }
 
 @media (max-width: 960px) {
   .hero {
@@ -192,8 +272,26 @@
   }
   .tablero { margin: 48px auto 24px; }
   .sedes__grilla { grid-template-columns: 1fr; grid-template-rows: none; .sede { height: 260px; } .sede--principal { grid-row: auto; } }
-  .proceso__ruta { grid-template-columns: 1fr; gap: 32px; &::before { top: 22px; bottom: 22px; left: 21px; right: auto; border-top: 0; border-left: 2px dashed rgba(255, 181, 71, 0.45); } }
-  .proceso__paso { padding-left: 64px; .proceso__nodo { position: absolute; left: 0; top: 0; } h3 { margin-top: 8px; } }
+  // Pasos en vertical: el tramo baja y el avión vuela hacia abajo
+  .proceso__ruta { grid-template-columns: 1fr; gap: 40px; }
+  .proceso__paso { padding-left: 72px; min-height: 96px; .proceso__nodo { position: absolute; left: 0; top: 0; } h3 { margin-top: 10px; } }
+  .proceso__tramo { top: 60px; left: 23px; width: 2px; height: calc(100% + 40px - 72px); background: repeating-linear-gradient(rgba(255, 181, 71, 0.4) 0 7px, transparent 7px 15px); }
+  .proceso__estela { transform-origin: center top; background: linear-gradient(rgba(255, 181, 71, 0.35), var(--ambar)); }
+  .proceso__vuelo svg { left: -11px; top: -12px; transform: rotate(90deg); }
+  .proceso .en-vista {
+    .proceso__paso--1 { .proceso__vuelo { animation-name: baja-1; } .proceso__estela { animation-name: cae-1; } }
+    .proceso__paso--2 { .proceso__vuelo { animation-name: baja-2; } .proceso__estela { animation-name: cae-2; } }
+  }
   .empresa__fila { grid-template-columns: 1fr; gap: 32px; }
+  .empresa__foto { min-height: 0; aspect-ratio: 4 / 3; }
   .seccion { padding: 80px 0; }
 }
+@media (max-width: 860px) {
+  .equipo__rutas { display: none; }
+  .equipo__lista { gap: 16px; margin-top: 16px; }
+  .equipo__tarjeta, .equipo__tarjeta--inversor { width: min(100%, 320px); }
+}
+@keyframes baja-1 { 0%, 8% { opacity: 0; transform: translateY(0); } 11% { opacity: 1; transform: translateY(6%); } 35% { opacity: 1; transform: translateY(94%); } 38%, 100% { opacity: 0; transform: translateY(100%); } }
+@keyframes baja-2 { 0%, 45% { opacity: 0; transform: translateY(0); } 48% { opacity: 1; transform: translateY(6%); } 72% { opacity: 1; transform: translateY(94%); } 75%, 100% { opacity: 0; transform: translateY(100%); } }
+@keyframes cae-1 { 0%, 8% { transform: scaleY(0); opacity: 1; } 11% { transform: scaleY(0.06); } 35% { transform: scaleY(0.94); } 38%, 94% { transform: scaleY(1); opacity: 1; } 100% { transform: scaleY(1); opacity: 0; } }
+@keyframes cae-2 { 0%, 45% { transform: scaleY(0); opacity: 1; } 48% { transform: scaleY(0.06); } 72% { transform: scaleY(0.94); } 75%, 94% { transform: scaleY(1); opacity: 1; } 100% { transform: scaleY(1); opacity: 0; } }

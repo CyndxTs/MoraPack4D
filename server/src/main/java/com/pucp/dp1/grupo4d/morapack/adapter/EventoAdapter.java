@@ -10,14 +10,15 @@ import com.pucp.dp1.grupo4d.morapack.model.algorithm.Evento;
 import com.pucp.dp1.grupo4d.morapack.model.entity.EventoEntity;
 import com.pucp.dp1.grupo4d.morapack.service.model.EventoService;
 import org.springframework.stereotype.Component;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.HashMap;
 import java.util.Map;
 
 @Component
 public class EventoAdapter {
     private final EventoService eventoService;
-    private final Map<String, Map<String, Evento>> poolAlgorithm = new HashMap<>();
-    private final Map<String, Map<String, EventoEntity>> poolEntity = new HashMap<>();
+    private final Map<String, Map<String, Evento>> poolAlgorithm = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, EventoEntity>> poolEntity = new ConcurrentHashMap<>();
 
     public EventoAdapter(EventoService eventoService) {
         this.eventoService = eventoService;

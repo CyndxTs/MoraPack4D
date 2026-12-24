@@ -62,6 +62,7 @@ public final class FiltroSolucionCliente {
             copia.setLatitud(aeropuerto.getLatitud());
             copia.setLongitud(aeropuerto.getLongitud());
             copia.setEsSede(aeropuerto.getEsSede());
+            copia.setCierres(aeropuerto.getCierres());
             List<RegistroDTO> propios = new ArrayList<>();
             if (aeropuerto.getRegistros() != null) {
                 aeropuerto.getRegistros().stream().filter(r -> codLotes.contains(r.getCodLote())).forEach(propios::add);
@@ -73,6 +74,46 @@ public final class FiltroSolucionCliente {
             if (codCliente.equals(pedido.getCodCliente())) filtrada.getPedidosNoAtendidos().add(pedido);
         }
         return filtrada;
+    }
+
+    /**
+     * Para "Simular entrega": como filtrar(), pero sin los pedidos que ya llegaron a su destino (todos sus vuelos
+     * aterrizaron antes de 'ahora') ni los cancelados. Los que vuelan o esperan su vuelo se quedan con su ruta.
+     */
+    public static SolucionDTO filtrarEnCurso(SolucionDTO solucion, String codCliente, java.time.LocalDateTime ahora) {
+        if (solucion == null || codCliente == null) return new SolucionDTO();
+        Map<String, java.time.LocalDateTime> llegadaDe = new HashMap<>();
+        for (VueloDTO v : solucion.getVuelosEnTransito()) {
+            java.time.LocalDateTime t = G4DUtility.Convertor.toDateTime(v.getFechaHoraLlegada());
+            if (t != null) llegadaDe.put(v.getCodigo(), t);
+        }
+        List<PedidoDTO> enCurso = new ArrayList<>();
+        for (PedidoDTO p : solucion.getPedidosAtendidos()) {
+            if (!codCliente.equals(p.getCodCliente())) continue;
+            if (p.getEstado() != null && p.getEstado().startsWith("CANCELADO")) continue;
+            if (llegadaMaxima(p, llegadaDe).map(ahora::isBefore).orElse(false)) enCurso.add(p);
+        }
+        SolucionDTO base = new SolucionDTO();
+        base.setPedidosAtendidos(enCurso);
+        base.setVuelosEnTransito(solucion.getVuelosEnTransito());
+        base.setRutasEnOperacion(solucion.getRutasEnOperacion());
+        base.setAeropuertosTransitados(solucion.getAeropuertosTransitados());
+        base.setPedidosNoAtendidos(solucion.getPedidosNoAtendidos());
+        return filtrar(base, codCliente);
+    }
+
+    // Última llegada de los vuelos de un pedido (vacío si no tiene vuelos)
+    private static Optional<java.time.LocalDateTime> llegadaMaxima(PedidoDTO p, Map<String, java.time.LocalDateTime> llegadaDe) {
+        SegmentacionDTO s = p.getSegmentacionVigente();
+        if (s == null || s.getLotesPorRuta() == null) return Optional.empty();
+        return s.getLotesPorRuta().stream().filter(l -> l.getCodVuelos() != null).flatMap(l -> l.getCodVuelos().stream())
+                .map(llegadaDe::get).filter(Objects::nonNull).max(Comparator.naturalOrder());
+    }
+
+    // Inicio de la simulación de entrega: la generación del pedido más antiguo que se muestra
+    public static java.time.LocalDateTime inicioDe(SolucionDTO filtrada, java.time.LocalDateTime porDefecto) {
+        return filtrada.getPedidosAtendidos().stream().map(p -> G4DUtility.Convertor.toDateTime(p.getFechaHoraGeneracion()))
+                .filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(porDefecto);
     }
 
     // Códigos de los clientes que aparecen en la solución (para publicar a cada uno su parte)

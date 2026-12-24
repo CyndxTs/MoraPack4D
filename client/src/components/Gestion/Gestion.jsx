@@ -130,7 +130,8 @@ export function Segmentado({ opciones, value, onChange, nombre, completo = false
   );
 }
 
-export function Modal({ titulo, descripcion, onCerrar, children, pie, ancho = "normal", bloqueado = false }) {
+// 'capa': aviso que tapa el modal sin cerrarlo (p. ej. límite de importaciones). Se quita sola cuando deja de aplicar.
+export function Modal({ titulo, descripcion, onCerrar, children, pie, ancho = "normal", bloqueado = false, capa = null }) {
   const panel = useRef(null);
   const cerrarRef = useRef(onCerrar);
   cerrarRef.current = onCerrar;
@@ -156,11 +157,29 @@ export function Modal({ titulo, descripcion, onCerrar, children, pie, ancho = "n
           </div>
           <button type="button" className="modal2__cerrar" onClick={onCerrar} aria-label="Cerrar" disabled={bloqueado}>×</button>
         </header>
-        <div className="modal2__cuerpo">{children}</div>
-        {pie && <footer className="modal2__pie">{pie}</footer>}
+        <div className="modal2__cuerpo" inert={capa ? "" : undefined}>{children}</div>
+        {pie && <footer className="modal2__pie" inert={capa ? "" : undefined}>{pie}</footer>}
+        {capa && (
+          <div className="modal2__capa" role="alertdialog" aria-label={capa.titulo}>
+            <div>
+              <h3>{capa.titulo}</h3>
+              <p>{capa.mensaje}</p>
+              <button type="button" className="boton boton--fantasma" onClick={onCerrar}>Cerrar</button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
+}
+
+// Capa de los modales de importación cuando la cuenta ya tiene todas sus importaciones en curso
+export function capaLimiteImportaciones(cupo, max) {
+  if (cupo > 0) return null;
+  return {
+    titulo: "Estás en el límite de importaciones",
+    mensaje: `Tienes ${max} ${max === 1 ? "importación" : "importaciones"} en curso. Espera a que termine una antes de registrar otra; esta ventana se libera sola.`,
+  };
 }
 
 // Selector de modo de todos los modales de registro: [ Manual | Archivo ] a todo el ancho
@@ -179,15 +198,15 @@ export function OmitirErrores({ activo, onChange }) {
 }
 
 /**
- * Deshabilitar un registro (por fila): muestra lo que cambia y, al confirmar, la acción corre como tarea del panel.
+ * Dar de baja un registro (por fila): muestra lo que cambia y, al confirmar, la acción corre como tarea del panel.
  * cambios: [{ campo, antes, despues }]
  */
-export function ConfirmarDeshabilitar({ titulo, descripcion, cambios = [], onConfirmar, onCerrar }) {
+export function ConfirmarBaja({ titulo, descripcion, cambios = [], accion = "Desactivar", onConfirmar, onCerrar }) {
   return (
     <Modal titulo={titulo} onCerrar={onCerrar} ancho="angosto"
       pie={<>
         <button type="button" className="boton boton--fantasma" onClick={onCerrar}>Cancelar</button>
-        <button type="button" className="boton boton--peligro" onClick={onConfirmar}>Deshabilitar</button>
+        <button type="button" className="boton boton--peligro" onClick={onConfirmar}>{accion}</button>
       </>}>
       {descripcion && <p className="modal2__texto">{descripcion}</p>}
       {cambios.length > 0 && (
@@ -207,19 +226,20 @@ export function ConfirmarDeshabilitar({ titulo, descripcion, cambios = [], onCon
 export const MAX_MB_ARCHIVO = 200;
 const fmtTamanio = (b) => (b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${(b / 1024).toFixed(1)} KB`);
 
-// Zona para soltar archivos. 'max' = cuántos se pueden elegir (el panel de tareas admite 5 importaciones a la vez
-// en total). Cada archivo pesa como máximo MAX_MB_ARCHIVO.
-export function ZonaArchivo({ archivos = [], onArchivos, ayuda, accept = ".txt", max = 1 }) {
+// Zona para soltar archivos. 'max' = cuántos se pueden elegir (las importaciones que aún caben en el panel
+// de tareas). Cada archivo pesa como máximo MAX_MB_ARCHIVO.
+// maxMb: tope por archivo (las demos admiten menos)
+export function ZonaArchivo({ archivos = [], onArchivos, ayuda, accept = ".txt", max = 1, maxMb = MAX_MB_ARCHIVO }) {
   const id = useId();
   const [aviso, setAviso] = useState(null);
   const agregar = (lista) => {
     const nuevos = [...lista];
-    const grandes = nuevos.filter((f) => f.size > MAX_MB_ARCHIVO * 1024 * 1024);
-    const validos = nuevos.filter((f) => f.size <= MAX_MB_ARCHIVO * 1024 * 1024 && !archivos.some((a) => a.name === f.name && a.size === f.size));
+    const grandes = nuevos.filter((f) => f.size > maxMb * 1024 * 1024);
+    const validos = nuevos.filter((f) => f.size <= maxMb * 1024 * 1024 && !archivos.some((a) => a.name === f.name && a.size === f.size));
     const caben = Math.max(0, max - archivos.length);
     const mensajes = [];
-    if (grandes.length) mensajes.push(`${grandes.map((f) => f.name).join(", ")} supera${grandes.length > 1 ? "n" : ""} los ${MAX_MB_ARCHIVO} MB.`);
-    if (validos.length > caben) mensajes.push(max <= 0 ? "Ya hay 5 importaciones en curso: espera a que termine una." : `Solo puedes agregar ${max} ${max === 1 ? "archivo" : "archivos"} ahora (máximo 5 importaciones a la vez).`);
+    if (grandes.length) mensajes.push(`${grandes.map((f) => f.name).join(", ")} supera${grandes.length > 1 ? "n" : ""} los ${maxMb} MB.`);
+    if (validos.length > caben) mensajes.push(max <= 0 ? "Ya tienes el máximo de importaciones en curso: espera a que termine una." : `Solo puedes agregar ${max} ${max === 1 ? "archivo" : "archivos"} ahora.`);
     setAviso(mensajes.length ? mensajes.join(" ") : null);
     if (validos.length && caben) onArchivos([...archivos, ...validos.slice(0, caben)]);
   };
@@ -245,7 +265,7 @@ export function ZonaArchivo({ archivos = [], onArchivos, ayuda, accept = ".txt",
           <label htmlFor={id} className={`zona-archivo__vacia${archivos.length ? " zona-archivo__vacia--compacta" : ""}`}>
             <strong>{archivos.length ? "Agregar otro archivo" : max > 1 ? "Arrastra los archivos aquí o haz clic para elegirlos" : "Arrastra el archivo aquí o haz clic para elegirlo"}</strong>
             {!archivos.length && ayuda && <span>{ayuda}</span>}
-            <span>{max > 1 ? `Hasta ${max} archivos · ` : ""}Máximo {MAX_MB_ARCHIVO} MB por archivo</span>
+            <span>{max > 1 ? `Hasta ${max} archivos · ` : ""}Máximo {maxMb} MB por archivo</span>
           </label>
         )}
       </div>
@@ -390,4 +410,11 @@ export function Interruptor({ activo, onChange, etiqueta, descripcion, disabled 
       </button>
     </label>
   );
+}
+
+// Estado de algo que se puede desactivar (planes, países). detalle: qué falta para completar la baja
+export function EstadoBaja({ estado, detalle }) {
+  if (estado === "EN_BAJA") return <span className="estado-baja"><Etiqueta tono="aviso">En proceso</Etiqueta>{detalle && <small>{detalle}</small>}</span>;
+  if (estado === "INACTIVO") return <Etiqueta tono="neutro">Desactivado</Etiqueta>;
+  return <Etiqueta tono="ok">Activo</Etiqueta>;
 }

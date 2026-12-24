@@ -46,13 +46,16 @@ public class EventoService {
     private final PlanService planService;
     private final CommunicationService communicationService;
     private final ImportationService importationService;
+    private final org.springframework.beans.factory.ObjectProvider<com.pucp.dp1.grupo4d.morapack.service.DemoService> demoService;
 
-    public EventoService(EventoRepository eventoRepository, EventoMapper eventoMapper, PlanService planService, CommunicationService communicationService, ImportationService importationService) {
+    public EventoService(EventoRepository eventoRepository, EventoMapper eventoMapper, PlanService planService, CommunicationService communicationService, ImportationService importationService,
+                         org.springframework.beans.factory.ObjectProvider<com.pucp.dp1.grupo4d.morapack.service.DemoService> demoService) {
         this.eventoRepository = eventoRepository;
         this.eventoMapper = eventoMapper;
         this.planService = planService;
         this.communicationService = communicationService;
         this.importationService = importationService;
+        this.demoService = demoService;
     }
 
     public EventoEntity save(EventoEntity evento) {
@@ -90,7 +93,7 @@ public class EventoService {
     public ListResponse listar(ListRequest request) {
         Pageable pageable = G4DUtility.Convertor.toAdmissible(request.getPagina(), request.getTamanio(), Sort.Order.desc("fechaHoraInicio"), Sort.Order.desc("fechaHoraFin"));
         List<DTO> dtos = new ArrayList<>();
-        org.springframework.data.domain.Page<EventoEntity> pagina = eventoRepository.findAllByHabilitadoTrue(pageable);
+        org.springframework.data.domain.Page<EventoEntity> pagina = eventoRepository.findAllByEspacioAndHabilitadoTrue(com.pucp.dp1.grupo4d.morapack.security.SesionActual.espacio(), pageable);
         pagina.getContent().forEach(entity -> dtos.add(eventoMapper.toDTO(entity)));
         ListResponse response = new ListResponse(true, String.format("Eventos listados correctamente! ('%d')", dtos.size()), dtos);
         response.setTotal(pagina.getTotalElements());
@@ -127,7 +130,7 @@ public class EventoService {
 
     // Carga unitaria (fechas en UTC)
     @Transactional
-    public void importar(String idTransaccion, EventoDTO dto) {
+    public void importar(String idTransaccion, EventoDTO dto, String espacio) {
         String progressDestination = String.format("/topic/importation-%s", idTransaccion), statusDestination = String.format("/topic/importation-status-%s", idTransaccion);
         try {
             System.out.println("Importando evento..");
@@ -138,10 +141,12 @@ public class EventoService {
             if (tipo == null) throw new G4DException(String.format("El tipo de evento ('%s') es inválido.", dto.getTipo()));
             TipoEscenario tipoEscenario = G4DUtility.Convertor.toAdmissible(dto.getTipoEscenario(), TipoEscenario.class);
             if (tipoEscenario == null) throw new G4DException(String.format("El tipo de escenario ('%s') del evento es inválido.", dto.getTipoEscenario()));
+            demoService.getObject().validarCupoDeEventos(espacio, tipoEscenario, 1);
             EventoEntity evento = new EventoEntity();
             evento.setCodigo(G4DUtility.Convertor.toAdmissible(dto.getCodigo(), G4DUtility.Generator.getUniqueString("EVE")));
             evento.setTipo(tipo);
             evento.setTipoEscenario(tipoEscenario);
+            evento.setEspacio(espacio);
             evento.setPlan(plan);
             evento.setFechaHoraInicio(G4DUtility.Convertor.toDateTime(dto.getFechaHoraInicio()));
             evento.setFechaHoraFin(G4DUtility.Convertor.toDateTime(dto.getFechaHoraFin()));
@@ -173,7 +178,7 @@ public class EventoService {
     // Las dos primeras horas identifican el vuelo afectado (salida local del origen, llegada local del destino).
     // Si cualquier línea es inválida (incluido un día inexistente en el mes), se cancela toda la importación.
     @Transactional
-    public void importar(String idTransaccion, Path archivo, ImportFileRequest request) {
+    public void importar(String idTransaccion, Path archivo, ImportFileRequest request, String espacio) {
         String progressDestination = String.format("/topic/importation-%s", idTransaccion), statusDestination = String.format("/topic/importation-status-%s", idTransaccion);
         int lProcesadas = 0;
         try {
@@ -222,6 +227,7 @@ public class EventoService {
                         evento.setCodigo(G4DUtility.Generator.getUniqueString("EVE"));
                         evento.setTipo(tipo);
                         evento.setTipoEscenario(tipoEscenario);
+                        evento.setEspacio(espacio);
                         evento.setPlan(plan);
                         evento.setFechaHoraInicio(rango[0]);
                         evento.setFechaHoraFin(rango[1]);
@@ -240,6 +246,7 @@ public class EventoService {
                 if (lProcesadas % 20 == 0 || lProcesadas >= lTotales) communicationService.enviar(progressDestination, importationService.lectura(progressDestination, lProcesadas, lTotales));
             }
             br.close();
+            demoService.getObject().validarCupoDeEventos(espacio, tipoEscenario, eventos.size());
             importationService.batchSave(eventos, progressDestination, "eventos");
             System.out.printf("[<] EVENTOS IMPORTADOS! ('%d')%n", eventos.size());
             String detalle = String.format("Se importaron %d eventos.", eventos.size()) + ((lineasConError > 0) ? String.format(" Se omitieron %d líneas con error.", lineasConError) : "");
@@ -259,7 +266,7 @@ public class EventoService {
         int tamanio = (request.getTamanio() != null && request.getTamanio() > 0) ? Math.min(request.getTamanio(), 200) : 30;
         String texto = G4DUtility.Convertor.toAdmissible(request.getTexto());
         String escenario = G4DUtility.Convertor.toAdmissible(request.getFiltro());
-        org.springframework.data.domain.Page<EventoEntity> resultado = eventoRepository.buscar(texto != null ? texto.toUpperCase() : null, escenario, org.springframework.data.domain.PageRequest.of(pagina, tamanio));
+        org.springframework.data.domain.Page<EventoEntity> resultado = eventoRepository.buscar(com.pucp.dp1.grupo4d.morapack.security.SesionActual.espacio(), texto != null ? texto.toUpperCase() : null, escenario, G4DUtility.Convertor.toAdmissible(request.getTipo()), org.springframework.data.domain.PageRequest.of(pagina, tamanio));
         List<DTO> dtos = new ArrayList<>();
         resultado.getContent().forEach(e -> dtos.add(eventoMapper.toDTO(e)));
         ListResponse response = new ListResponse(true, "Eventos encontrados", dtos);
@@ -267,15 +274,40 @@ public class EventoService {
         return response;
     }
 
-    // Deshabilitar: solo si el vuelo afectado todavía no despegó (después ya no tiene sentido)
+    public List<EventoEntity> findVigentes(String tipoEscenario, String espacio) {
+        return eventoRepository.findVigentes(TipoEscenario.valueOf(tipoEscenario), espacio);
+    }
+
+    // Anular un evento de vuelo. 'operacionOcupada': el algoritmo de ese espacio está corriendo con este evento; se marca y
+    // el proceso de bajas lo quita al terminar.
     @Transactional
-    public com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse deshabilitar(String codigo) {
-        EventoEntity evento = this.findByCodigo(codigo == null ? "" : codigo.trim()).orElseThrow(() -> new G4DException(String.format("El evento ('%s') no existe.", codigo)));
-        if (!evento.getFechaHoraInicio().isAfter(java.time.LocalDateTime.now())) {
-            throw new G4DException(String.format("El vuelo del evento %s ya despegó: no se puede deshabilitar.", evento.getCodigo()));
+    public com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse anular(String codigo, String espacio, boolean operacionOcupada) {
+        EventoEntity evento = eventoRepository.findByCodigoAndEspacioAndHabilitadoTrue(codigo == null ? "" : codigo.trim(), espacio)
+                .orElseThrow(() -> new G4DException(String.format("El evento ('%s') no existe.", codigo)));
+        boolean esOperacion = evento.getTipoEscenario() == TipoEscenario.OPERACION;
+        if (esOperacion && !evento.getFechaHoraInicio().isAfter(LocalDateTime.now())) {
+            throw new G4DException(String.format("El vuelo del evento %s ya despegó: no se puede anular.", evento.getCodigo()));
         }
-        evento.setHabilitado(false);
+        boolean esperar = esOperacion && operacionOcupada;
+        if (esperar) evento.setAnulacionSolicitada(true); else evento.setHabilitado(false);
         this.save(evento);
-        return new com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse(true, String.format("Evento %s deshabilitado.", evento.getCodigo()));
+        return new com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse(true, esperar
+                ? String.format("El evento %s se anulará cuando termine la replanificación en curso.", evento.getCodigo()) : String.format("Evento %s anulado.", evento.getCodigo()));
+    }
+
+    public List<String> espaciosConAnulaciones() {
+        return eventoRepository.findEspaciosConAnulaciones();
+    }
+
+    // Quita los eventos cuya anulación quedó esperando (si el vuelo despegó mientras tanto, el evento se conserva)
+    @Transactional
+    public int aplicarAnulaciones(String espacio) {
+        int anulados = 0;
+        for (EventoEntity evento : eventoRepository.findAllByEspacioAndAnulacionSolicitadaTrueAndHabilitadoTrue(espacio)) {
+            evento.setAnulacionSolicitada(false);
+            if (evento.getFechaHoraInicio().isAfter(LocalDateTime.now())) { evento.setHabilitado(false); anulados++; }
+            this.save(evento);
+        }
+        return anulados;
     }
 }

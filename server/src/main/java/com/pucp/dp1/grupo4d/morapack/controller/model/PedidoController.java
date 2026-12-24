@@ -6,6 +6,7 @@
 
 package com.pucp.dp1.grupo4d.morapack.controller.model;
 
+import com.pucp.dp1.grupo4d.morapack.service.ProcesosService;
 import com.pucp.dp1.grupo4d.morapack.model.dto.PedidoDTO;
 import com.pucp.dp1.grupo4d.morapack.model.dto.request.FilterRequest;
 import com.pucp.dp1.grupo4d.morapack.model.dto.request.ImportFileRequest;
@@ -23,8 +24,10 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api/pedidos")
 public class PedidoController {
     private final PedidoService pedidoService;
+    private final ProcesosService procesosService;
 
-    public PedidoController(PedidoService pedidoService) {
+    public PedidoController(PedidoService pedidoService, ProcesosService procesosService) {
+        this.procesosService = procesosService;
         this.pedidoService = pedidoService;
     }
 
@@ -50,7 +53,7 @@ public class PedidoController {
     // Cancelación por el cliente (solo si ningún vuelo de su plan ha salido)
     @PostMapping("/cancelar")
     public ResponseEntity<GenericResponse> cancelar(@RequestBody CancelationRequest request) {
-        GenericResponse response = pedidoService.cancelar(request.getCodigo());
+        GenericResponse response = procesosService.cancelarPedido(request.getCodigo());
         return ResponseEntity.ok(response);
     }
 }

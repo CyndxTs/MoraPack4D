@@ -13,6 +13,7 @@ import com.pucp.dp1.grupo4d.morapack.model.exception.G4DAuthException;
 import com.pucp.dp1.grupo4d.morapack.repository.SesionRepository;
 import com.pucp.dp1.grupo4d.morapack.repository.UsuarioRepository;
 import com.pucp.dp1.grupo4d.morapack.repository.VerificacionCorreoRepository;
+import com.pucp.dp1.grupo4d.morapack.util.Espacio;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,6 +47,8 @@ public class SesionService {
     private final VerificacionCorreoRepository verificacionCorreoRepository;
     // idSesion -> instante (epoch s) desde el cual sus tokens de acceso ya no valen
     private final Map<Long, Long> invalidadasDesde = new ConcurrentHashMap<>();
+    // Las demos viven mientras el server siga encendido: lo que una demo abrió antes de este instante ya no vale
+    private volatile LocalDateTime demosDesde = LocalDateTime.now().withNano(0);
 
     public SesionService(SesionRepository sesionRepository, UsuarioRepository usuarioRepository, VerificacionCorreoRepository verificacionCorreoRepository) {
         this.sesionRepository = sesionRepository;
@@ -66,7 +69,7 @@ public class SesionService {
     }
 
     @Transactional
-    public SesionIniciada iniciar(UsuarioEntity usuario, String dispositivo) {
+    public SesionIniciada iniciar(UsuarioEntity usuario, String dispositivo, String espacio) {
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         String tokenRefresco = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
@@ -75,6 +78,7 @@ public class SesionService {
         sesion.setUsuario(usuario);
         sesion.setHashToken(hash(tokenRefresco));
         sesion.setDispositivo((dispositivo != null && dispositivo.length() > 255) ? dispositivo.substring(0, 255) : dispositivo);
+        sesion.setEspacio(espacio);
         sesion.setFechaHoraInicio(ahora);
         sesion.setFechaHoraExpiracion(ahora.plus(DURACION_SESION));
         sesionRepository.save(sesion);
@@ -93,6 +97,9 @@ public class SesionService {
         }
         SesionEntity sesion = sesionRepository.findByHashToken(hash(tokenRefresco.trim()))
                 .orElseThrow(() -> new G4DAuthException(G4DAuthException.SESION_EXPIRADA, "Tu sesión expiró. Vuelve a iniciar sesión."));
+        if (Espacio.esDemo(sesion.getEspacio()) && sesion.getFechaHoraInicio().isBefore(demosDesde) && sesion.getFechaHoraExpiracion().isAfter(LocalDateTime.now())) {
+            throw new G4DAuthException(G4DAuthException.DEMO_CERRADA, "La demo se reinició. Vuelve a entrar para empezar una nueva.");
+        }
         if (!sesion.estaVigente(LocalDateTime.now())) {
             throw new G4DAuthException(G4DAuthException.SESION_EXPIRADA, "Tu sesión expiró. Vuelve a iniciar sesión.");
         }
@@ -147,6 +154,20 @@ public class SesionService {
     public boolean tokenInvalidado(Long idSesion, long emitidoEnSeg) {
         Long desde = invalidadasDesde.get(idSesion);
         return desde != null && emitidoEnSeg < desde;
+    }
+
+    // Token de acceso de una demo de antes del reinicio (con JWT_SECRET definido seguiría valiendo hasta 10 min)
+    public boolean esDeDemoCerrada(String espacio, long emitidoEnSeg) {
+        return Espacio.esDemo(espacio) && emitidoEnSeg < demosDesde.toEpochSecond(ZoneOffset.UTC);
+    }
+
+    // El server se reinició: se cierran las sesiones de todas las demos anteriores
+    @Transactional
+    public int cerrarDemos() {
+        LocalDateTime ahora = LocalDateTime.now().withNano(0);
+        int cerradas = sesionRepository.revocarTodasLasDemos(ahora);
+        demosDesde = ahora;
+        return cerradas;
     }
 
     private void actualizarEstado(UsuarioEntity usuario) {

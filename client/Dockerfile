@@ -1,12 +1,12 @@
 # Etapa 1: Construcción del proyecto
-FROM node:18 AS build
+FROM node:22 AS build
 
 # Crear y entrar al ruta
 WORKDIR /app
 
 # Copiar package.json e instalar dependencias
 COPY package*.json ./
-RUN npm install
+RUN npm ci
 
 # Copiar el resto del código
 COPY . .

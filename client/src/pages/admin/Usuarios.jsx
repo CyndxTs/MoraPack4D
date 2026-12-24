@@ -1,9 +1,13 @@
 import React, { useMemo, useState } from "react";
 import {
-  BarraFiltros, Campo, Confirmacion, ConfirmarDeshabilitar, Etiqueta, IconoMas, Modal, PaginaGestion, Paginador, Segmentado, Selector, Tabla,
+  BarraFiltros, BotonRecargar, Campo, Confirmacion, ConfirmarBaja, Etiqueta, IconoMas, Modal, PaginaGestion, Paginador, Segmentado, Selector, Tabla,
 } from "../../components/Gestion/Gestion";
-import { cambiarEstadoUsuario, cambiarRolUsuario, crearUsuario, filtrarUsuariosPagina, usePaises } from "../../api/catalogos";
-import { conTarea } from "../../tareas/bus";
+import { cambiarEstadoUsuario, cambiarRolUsuario, crearUsuario, filtrarUsuariosPagina, listarDemosPagina, usePaises } from "../../api/catalogos";
+import { conTarea, olvidarProceso, revisarProcesos } from "../../tareas/bus";
+import { useTareas } from "../../tareas/TareasContext";
+import { usePaginado } from "../../paginacion/usePaginado";
+import { esSoloLectura } from "../../auth/demo";
+import { fechaServerALocal } from "../../utils/fechas";
 import { useTablaServidor } from "../../paginacion/useTablaServidor";
 import { invalidarPaginado } from "../../paginacion/usePaginado";
 import { useAuth } from "../../auth/AuthContext";
@@ -13,6 +17,8 @@ import { useNotify } from "../../notifications/NotificationContext";
 const VACIOS = { tipoUsuario: "", estado: "", pais: "" };
 const TONO_ROL = { ADMINISTRADOR: "ambar", TRABAJADOR: "info", CLIENTE: "neutro" };
 const ESTADO = { ONLINE: ["ok", "En línea"], OFFLINE: ["neutro", "Desconectado"], DISABLED: ["alerta", "Deshabilitado"] };
+const FILTRO_ROL = [{ value: "", label: "Todos" }, { value: ROLES.CLIENTE, label: "Clientes" }, { value: ROLES.TRABAJADOR, label: "Trabajadores" }, { value: ROLES.ADMINISTRADOR, label: "Administradores" }];
+const FILTRO_ESTADO = [{ value: "", label: "Todos" }, { value: "ONLINE", label: "En línea" }, { value: "OFFLINE", label: "Desconectados" }, { value: "DISABLED", label: "Deshabilitados" }];
 const PREFIJO = { CLIENTE: "0000001", TRABAJADOR: "TRA0001", ADMINISTRADOR: "ADM0001" };
 
 // Acción confirmada que corre como tarea del panel (el modal se cierra al confirmar)
@@ -26,6 +32,9 @@ export default function Usuarios() {
   const [borrador, setBorrador] = useState(VACIOS);
   const [panel, setPanel] = useState(false);
   const [modal, setModal] = useState(null); // "crear" | { rol } | { deshabilitar }
+  const { procesos } = useTareas();
+  const soloLectura = esSoloLectura(yo);
+  const faltaDe = (u) => procesos.find((x) => x.clave === `usuario:${u.codigo}`)?.detalle;
 
   const tabla = useTablaServidor({
     recurso: "usuarios",
@@ -42,32 +51,43 @@ export default function Usuarios() {
   if (aplicados.pais.trim()) activos.push({ clave: "pais", texto: `País ${aplicados.pais.trim()}` });
 
   const esYo = (u) => u.codigo === yo?.codigo;
+  const alTerminar = () => { invalidarPaginado("usuarios"); revisarProcesos(); };
+  const habilitar = (u) => ejecutarComoTarea(u.enBaja ? `Deshaciendo la baja de ${u.nombres}` : `Habilitando a ${u.nombres}`, () => cambiarEstadoUsuario(u.codigo, "OFFLINE"), () => { olvidarProceso(`usuario:${u.codigo}`); alTerminar(); });
   const columnas = [
     { label: "Código", key: "codigo", render: (u) => <span className="codigo">{u.codigo}</span> },
     { label: "Nombre", key: "nombres", render: (u) => <>{u.nombres} {u.apellidos ?? ""}{esYo(u) && <span className="tenue"> (tú)</span>}</> },
     { label: "Correo", key: "correo" },
     { label: "País", key: "pais" },
     { label: "Rol", key: "tipoUsuario", render: (u) => <Etiqueta tono={TONO_ROL[u.tipoUsuario]}>{ETIQUETA_ROL[u.tipoUsuario]}</Etiqueta> },
-    { label: "Estado", key: "estado", render: (u) => { const [t, l] = ESTADO[u.estado] ?? ["neutro", u.estado]; return <Etiqueta tono={t}>{l}</Etiqueta>; } },
+    { label: "Estado", key: "estado", render: (u) => {
+      if (u.fechaHoraEliminacion) return <span className="estado-baja"><Etiqueta tono="aviso">Por eliminarse</Etiqueta><small>La pidió el cliente: {fechaServerALocal(u.fechaHoraEliminacion)}</small></span>;
+      if (u.enBaja) return <span className="estado-baja"><Etiqueta tono="aviso">En proceso de baja</Etiqueta>{faltaDe(u) && <small>{faltaDe(u)}</small>}</span>;
+      const [t, l] = ESTADO[u.estado] ?? ["neutro", u.estado];
+      return <Etiqueta tono={t}>{l}</Etiqueta>;
+    } },
     { label: "Acceso", key: "acceso", render: (u) => <span className="tenue">{u.tieneContrasenia ? "Contraseña" : "Solo Google"}</span> },
-    {
+    ...(soloLectura ? [] : [{
       label: "", key: "acciones", alinear: "derecha",
-      render: (u) => (esYo(u) ? null : (
-        <>
-          <button type="button" className="accion-tabla" onClick={() => setModal({ rol: u })}>Cambiar rol</button>
-          <button type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ deshabilitar: u })}>Deshabilitar</button>
-        </>
-      )),
-    },
+      render: (u) => {
+        if (esYo(u) || u.fechaHoraEliminacion) return null;
+        if (u.esDemo) return <span className="tenue">Cuenta demo</span>;
+        if (u.enBaja || u.estado === "DISABLED") return <button type="button" className="accion-tabla" onClick={() => habilitar(u)}>{u.enBaja ? "Deshacer" : "Habilitar"}</button>;
+        return (
+          <>
+            <button type="button" className="accion-tabla" onClick={() => setModal({ rol: u })}>Cambiar rol</button>
+            <button type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ deshabilitar: u })}>Deshabilitar</button>
+          </>
+        );
+      },
+    }]),
   ];
 
-  const alTerminar = () => invalidarPaginado("usuarios");
 
   return (
     <PaginaGestion
       titulo="Usuarios"
       descripcion="Los clientes se registran solos. Aquí se crean trabajadores y administradores, y se cambian roles. Al cambiar de rol, el usuario recibe el siguiente código libre de su nuevo rol."
-      acciones={<button type="button" className="boton boton--primario" onClick={() => setModal("crear")}><IconoMas /> Crear usuario</button>}
+      acciones={soloLectura ? null : <button type="button" className="boton boton--primario" onClick={() => setModal("crear")}><IconoMas /> Crear usuario</button>}
     >
       <BarraFiltros
         onRecargar={tabla.recargar} recargando={tabla.recargando}
@@ -80,16 +100,8 @@ export default function Usuarios() {
         onLimpiar={() => aplicar(VACIOS)}
         onAplicar={() => aplicar()}
       >
-        <Campo label="Rol">
-          <select value={borrador.tipoUsuario} onChange={(e) => setBorrador({ ...borrador, tipoUsuario: e.target.value })}>
-            <option value="">Todos</option><option value={ROLES.CLIENTE}>Clientes</option><option value={ROLES.TRABAJADOR}>Trabajadores</option><option value={ROLES.ADMINISTRADOR}>Administradores</option>
-          </select>
-        </Campo>
-        <Campo label="Estado">
-          <select value={borrador.estado} onChange={(e) => setBorrador({ ...borrador, estado: e.target.value })}>
-            <option value="">Todos</option><option value="ONLINE">En línea</option><option value="OFFLINE">Desconectado</option>
-          </select>
-        </Campo>
+        <Campo label="Rol" ancho="seg"><Segmentado nombre="Rol" opciones={FILTRO_ROL} value={borrador.tipoUsuario} onChange={(v) => setBorrador({ ...borrador, tipoUsuario: v })} /></Campo>
+        <Campo label="Estado" ancho="seg"><Segmentado nombre="Estado" opciones={FILTRO_ESTADO} value={borrador.estado} onChange={(v) => setBorrador({ ...borrador, estado: v })} /></Campo>
         <Campo label="País"><input value={borrador.pais} onChange={(e) => setBorrador({ ...borrador, pais: e.target.value })} placeholder="Contiene" /></Campo>
       </BarraFiltros>
 
@@ -103,9 +115,9 @@ export default function Usuarios() {
         ejecutarComoTarea(`Cambiando el rol de ${u.nombres}`, () => cambiarRolUsuario(u.codigo, rol), alTerminar);
       }} />}
       {modal?.deshabilitar && (
-        <ConfirmarDeshabilitar
+        <ConfirmarBaja accion="Deshabilitar"
           titulo={`Deshabilitar a ${modal.deshabilitar.nombres}`}
-          descripcion={`${modal.deshabilitar.correo} no podrá iniciar sesión, se cerrarán sus sesiones y dejará de aparecer en la lista. No se puede deshacer; su correo podrá usarse en una cuenta nueva. No se permite si tiene pedidos en curso o tareas en proceso.`}
+          descripcion={`${modal.deshabilitar.correo} ${modal.deshabilitar.tipoUsuario === ROLES.CLIENTE ? "no podrá hacer pedidos nuevos desde ahora. Cuando lleguen los que tiene en curso, la cuenta queda deshabilitada y se cierran sus sesiones" : "no podrá iniciar tareas nuevas desde ahora. Cuando terminen las que tiene en proceso, la cuenta queda deshabilitada y se cierran sus sesiones"}. Puedes deshacerlo o habilitarla otra vez cuando quieras.`}
           cambios={[{ campo: "Estado", antes: ESTADO[modal.deshabilitar.estado]?.[1] ?? modal.deshabilitar.estado, despues: "Deshabilitado" }]}
           onCerrar={() => setModal(null)}
           onConfirmar={() => {
@@ -114,7 +126,37 @@ export default function Usuarios() {
             ejecutarComoTarea(`Deshabilitando a ${u.nombres}`, () => cambiarEstadoUsuario(u.codigo, "DISABLED"), alTerminar);
           }} />
       )}
+
+      <Demos />
     </PaginaGestion>
+  );
+}
+
+// Demos abiertas y su rastro: queda una línea por demo aunque sus datos ya se hayan borrado
+function Demos() {
+  const notify = useNotify();
+  const tabla = usePaginado({ recurso: "demos", filtros: {}, cargarBloque: listarDemosPagina, onError: (e) => notify("danger", e.message) });
+  const columnas = [
+    { label: "Código", key: "codigo", render: (d) => <span className="codigo">{d.codigo}</span> },
+    { label: "Roles usados", key: "roles", render: (d) => (d.roles ?? "").split(",").map((r) => ETIQUETA_ROL[r] ?? r).join(", ") },
+    { label: "Navegador", key: "dispositivo", render: (d) => d.dispositivo ?? <span className="tenue">—</span> },
+    { label: "Primer ingreso", key: "fechaHoraInicio", render: (d) => fechaServerALocal(d.fechaHoraInicio) },
+    { label: "Último ingreso", key: "fechaHoraUltimoAcceso", render: (d) => fechaServerALocal(d.fechaHoraUltimoAcceso) },
+    { label: "Estado", key: "enUso", render: (d) => (d.fechaHoraEliminacion ? <span className="estado-baja"><Etiqueta tono="neutro">Borrada</Etiqueta><small>{fechaServerALocal(d.fechaHoraEliminacion)}</small></span>
+      : d.enUso ? <Etiqueta tono="ok">En uso</Etiqueta> : <span className="estado-baja"><Etiqueta tono="aviso">Sin uso</Etiqueta><small>Desde {fechaServerALocal(d.fechaHoraLiberacion)}</small></span>) },
+  ];
+  return (
+    <section className="gestion__seccion" aria-labelledby="demos">
+      <header>
+        <div>
+          <h2 id="demos">Demos</h2>
+          <p>Una por navegador. Sus pedidos y eventos se borran cuando nadie la usa por el tiempo fijado en Parámetros.</p>
+        </div>
+        <BotonRecargar onClick={tabla.recargar} cargando={tabla.cargando} etiqueta="Recargar demos" />
+      </header>
+      <Tabla columnas={columnas} filas={tabla.filas} cargando={tabla.cargando} vacio="Nadie ha entrado a la demo todavía." />
+      <Paginador pagina={tabla.pagina} total={tabla.totalPaginas} hayMas={tabla.hayMas} onCambiar={tabla.setPagina} />
+    </section>
   );
 }
 
@@ -154,7 +196,7 @@ function CrearUsuario({ onCerrar, onListo }) {
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState(null);
   const set = (k) => (e) => setF({ ...f, [k]: e?.target ? e.target.value : e });
-  const opciones = useMemo(() => [...paises].sort((a, b) => a.nombre.localeCompare(b.nombre, "es")).map((p) => ({ value: p.nombre, label: p.nombre, detalle: p.continente })), [paises]);
+  const opciones = useMemo(() => paises.filter((p) => !p.estado || p.estado === "ACTIVO").sort((a, b) => a.nombre.localeCompare(b.nombre, "es")).map((p) => ({ value: p.nombre, label: p.nombre, detalle: p.continente })), [paises]);
 
   const crear = async () => {
     if (!f.nombres.trim() || !f.correo.trim() || !f.pais) return setError("Completa nombres, correo y país.");

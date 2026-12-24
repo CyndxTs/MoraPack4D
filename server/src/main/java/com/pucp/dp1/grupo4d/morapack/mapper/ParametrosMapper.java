@@ -78,6 +78,20 @@ public class ParametrosMapper {
         dto.setPrecioProducto(entity.getPrecioProducto());
         dto.setMaxPedidosEnCursoCliente(entity.getMaxPedidosEnCursoCliente());
         dto.setVerificarSalud(entity.getVerificarSalud());
+        dto.setDiasConservacion(entity.getDiasConservacion());
+        dto.setAlertaAlmacenAmarillo(entity.getAlertaAlmacenAmarillo());
+        dto.setAlertaAlmacenRojo(entity.getAlertaAlmacenRojo());
+        dto.setAlertaVueloAmarillo(entity.getAlertaVueloAmarillo());
+        dto.setAlertaVueloRojo(entity.getAlertaVueloRojo());
+        dto.setMaxFallosSesion(entity.getMaxFallosSesion());
+        dto.setMinutosBloqueoSesion(entity.getMinutosBloqueoSesion());
+        dto.setDemoActiva(entity.getDemoActiva());
+        dto.setMaxDemos(entity.getMaxDemos());
+        dto.setHorasBorrarDemo(entity.getHorasBorrarDemo());
+        dto.setMaxPedidosDemo(entity.getMaxPedidosDemo());
+        dto.setMaxEventosDemo(entity.getMaxEventosDemo());
+        dto.setMaxProductosPedido(entity.getMaxProductosPedido());
+        dto.setHorasLimiteCancelacion(entity.getHorasLimiteCancelacion());
         return dto;
     }
 }

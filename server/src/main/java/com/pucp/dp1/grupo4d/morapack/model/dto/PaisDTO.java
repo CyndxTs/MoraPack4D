@@ -18,4 +18,5 @@ public class PaisDTO implements DTO {
     private String continente;
     // Solo en la búsqueda de gestión: aeropuertos habilitados del país (con alguno no se puede deshabilitar)
     private Long cantidadAeropuertos;
+    private String estado;          // ACTIVO | EN_BAJA | INACTIVO
 }

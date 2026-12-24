@@ -6,6 +6,7 @@
 
 package com.pucp.dp1.grupo4d.morapack.security;
 
+import com.pucp.dp1.grupo4d.morapack.util.Espacio;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.pucp.dp1.grupo4d.morapack.model.entity.UsuarioEntity;
@@ -22,7 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Token de acceso JWT (HS256) de corta duración (10 min). Claims: sub (id), cod, rol, sid (sesión), iat, exp.
+ * Token de acceso JWT (HS256) de corta duración (10 min). Claims: sub (id), cod, rol, sid (sesión), esp (espacio), iat, exp.
  * La clave es SHA-256(JWT_SECRET). Si JWT_SECRET no está definido se genera una al arrancar: los tokens de acceso
  * dejan de valer al reiniciar el server, pero el front los renueva solo con su token de refresco (la sesión sigue).
  */
@@ -34,7 +35,7 @@ public class JwtService {
     private static final String CABECERA = B64.encodeToString("{\"alg\":\"HS256\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8));
 
     // Token ya validado
-    public record TokenAcceso(Integer idUsuario, String codigo, TipoUsuario rol, Long idSesion, long emitidoEnSeg, long expiraEnSeg) {}
+    public record TokenAcceso(Integer idUsuario, String codigo, TipoUsuario rol, Long idSesion, long emitidoEnSeg, long expiraEnSeg, String espacio) {}
 
     public static class TokenInvalidoException extends Exception {
         private final boolean expirado;
@@ -66,13 +67,14 @@ public class JwtService {
     }
 
     // 'expiraEnMs' (epoch ms) ya viene acotado por el fin de la sesión
-    public String emitir(UsuarioEntity usuario, Long idSesion, long expiraEnMs) {
+    public String emitir(UsuarioEntity usuario, Long idSesion, String espacio, long expiraEnMs) {
         long ahora = System.currentTimeMillis() / 1000;
         Map<String, Object> claims = new LinkedHashMap<>();
         claims.put("sub", String.valueOf(usuario.getId()));
         claims.put("cod", usuario.getCodigo());
         claims.put("rol", usuario.getRol().toString());
         claims.put("sid", idSesion);
+        claims.put("esp", espacio);
         claims.put("iat", ahora);
         claims.put("exp", expiraEnMs / 1000);
         try {
@@ -97,7 +99,7 @@ public class JwtService {
             if (exp <= System.currentTimeMillis() / 1000) throw new TokenInvalidoException(true);
             TipoUsuario rol = TipoUsuario.valueOf(claims.path("rol").asText());
             return new TokenAcceso(Integer.valueOf(claims.path("sub").asText()), claims.path("cod").asText(), rol,
-                    claims.path("sid").asLong(), claims.path("iat").asLong(0), exp);
+                    claims.path("sid").asLong(), claims.path("iat").asLong(0), exp, claims.path("esp").asText(Espacio.REAL));
         } catch (TokenInvalidoException e) {
             throw e;
         } catch (Exception e) {

@@ -1,5 +1,6 @@
 import { flightStateAt } from "./geo";
 import { esPedidoEntregado } from "./buildScenario";
+import { COLOR_NIVEL, nivelDe } from "./alertas";
 
 // Todo lo que depende del instante actual (se recalcula en cada tick del reloj)
 
@@ -25,7 +26,8 @@ export function calcularVista(escenario, nowMs) {
     .filter((ap) => typeof ap.lat === "number" && typeof ap.lng === "number")
     .map((ap) => {
       const stockActual = stockEn(ap, nowMs);
-      return { ...ap, stockActual, ocupacion: ap.capacidad > 0 ? stockActual / ap.capacidad : 0 };
+      const abierto = ap.abierto ?? !(ap.cierres ?? []).some((c) => nowMs >= c.desde && (c.hasta == null || nowMs < c.hasta));
+      return { ...ap, abierto, stockActual, ocupacion: ap.capacidad > 0 ? stockActual / ap.capacidad : 0 };
     });
 
   const generados = escenario.orders.filter((p) => p.generacionMs == null || nowMs >= p.generacionMs);
@@ -55,15 +57,8 @@ export function vuelosDeAeropuerto(escenario, code, nowMs) {
   return { salen, llegan };
 }
 
+const ETIQUETA_FLOTA = { verde: "Disponibilidad alta", amarillo: "Ocupación media", rojo: "Saturación crítica" };
 export function estadoDeFlota(percentage) {
-  if (percentage >= 90) return { color: "#ef4444", label: "Saturación Crítica" };
-  if (percentage >= 50) return { color: "#eab308", label: "Ocupación Media" };
-  return { color: "#22c55e", label: "Disponibilidad Alta" };
+  const nivel = nivelDe("vuelo", percentage);
+  return { color: COLOR_NIVEL[nivel], label: ETIQUETA_FLOTA[nivel] };
 }
-
-export const getAirportOccupancyClass = (ocupacion) => {
-  if (ocupacion == null) return "airport-card--unknown";
-  if (ocupacion < 0.5) return "airport-card--low";
-  if (ocupacion < 0.8) return "airport-card--medium";
-  return "airport-card--high";
-};

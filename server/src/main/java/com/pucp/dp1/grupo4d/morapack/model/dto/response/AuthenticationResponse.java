@@ -26,6 +26,7 @@ public class AuthenticationResponse extends GenericResponse {
     private Long expiraSesion;
     private Boolean requiereDatos;
     private String correo;
+    private String codigoDemo;
     private Integer segundosParaReenvio;
 
     public AuthenticationResponse(Boolean exito, String mensaje) {

@@ -6,6 +6,7 @@
 
 package com.pucp.dp1.grupo4d.morapack.model.entity;
 
+import com.pucp.dp1.grupo4d.morapack.model.enumeration.EstadoCatalogo;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.persistence.*;
 import java.time.LocalTime;
@@ -24,6 +25,11 @@ public class PlanEntity {
     // Borrado lógico: deshabilitado desaparece de las vistas y deja libre su identificador (ver DDL)
     @Column(name = "habilitado", nullable = false)
     private Boolean habilitado = true;
+
+    // EN_BAJA: baja solicitada, espera a que termine lo que ya lo usa
+    @Enumerated(EnumType.STRING)
+    @Column(name = "estado", nullable = false)
+    private EstadoCatalogo estado = EstadoCatalogo.ACTIVO;
 
     @Column(nullable = false, unique = true, length = 20)
     private String codigo;
@@ -98,4 +104,6 @@ public class PlanEntity {
     public void setEventos(List<EventoEntity> eventos) { this.eventos = eventos; }
     public Boolean getHabilitado() { return habilitado; }
     public void setHabilitado(Boolean habilitado) { this.habilitado = habilitado; }
+    public EstadoCatalogo getEstado() { return estado; }
+    public void setEstado(EstadoCatalogo estado) { this.estado = estado; }
 }

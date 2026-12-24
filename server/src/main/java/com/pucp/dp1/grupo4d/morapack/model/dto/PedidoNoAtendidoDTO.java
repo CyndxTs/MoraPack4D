@@ -18,5 +18,5 @@ public class PedidoNoAtendidoDTO implements DTO {
     private String codDestino;
     private Integer cantidadSolicitada;
     private String fechaHoraGeneracion;
-    private String motivo;          // SIN_RUTA | EVENTO
+    private String motivo;          // SIN_RUTA | EVENTO | CANCELADO | COLAPSO | PENDIENTE (aún no entra en un plan)
 }

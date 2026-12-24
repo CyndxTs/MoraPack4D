@@ -6,6 +6,7 @@
 
 package com.pucp.dp1.grupo4d.morapack.model.entity;
 
+import java.time.LocalDateTime;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.pucp.dp1.grupo4d.morapack.model.enumeration.EstadoUsuario;
 import com.pucp.dp1.grupo4d.morapack.model.enumeration.TipoUsuario;
@@ -47,6 +48,24 @@ public class UsuarioEntity {
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private EstadoUsuario estado = EstadoUsuario.OFFLINE;
+
+    @Column(name = "es_demo", nullable = false)
+    private Boolean esDemo = false;
+
+    @Column(name = "en_baja", nullable = false)
+    private Boolean enBaja = false;
+
+    @Column(name = "fh_eliminacion")
+    private LocalDateTime fechaHoraEliminacion;
+
+    @Column(name = "eliminado", nullable = false)
+    private Boolean eliminado = false;
+
+    @Column(name = "intentos_fallidos", nullable = false)
+    private Integer intentosFallidos = 0;
+
+    @Column(name = "fh_bloqueo")
+    private LocalDateTime fechaHoraBloqueo;
 
     @ManyToOne
     @JoinColumn(name = "id_pais", nullable = false)
@@ -95,4 +114,16 @@ public class UsuarioEntity {
     public void setEstado(EstadoUsuario estado) { this.estado = estado; }
     public PaisEntity getPais() { return pais; }
     public void setPais(PaisEntity pais) { this.pais = pais; }
+    public Boolean getEsDemo() { return esDemo; }
+    public void setEsDemo(Boolean esDemo) { this.esDemo = esDemo; }
+    public Boolean getEnBaja() { return enBaja; }
+    public void setEnBaja(Boolean enBaja) { this.enBaja = enBaja; }
+    public LocalDateTime getFechaHoraEliminacion() { return fechaHoraEliminacion; }
+    public void setFechaHoraEliminacion(LocalDateTime fechaHoraEliminacion) { this.fechaHoraEliminacion = fechaHoraEliminacion; }
+    public Boolean getEliminado() { return eliminado; }
+    public void setEliminado(Boolean eliminado) { this.eliminado = eliminado; }
+    public Integer getIntentosFallidos() { return intentosFallidos; }
+    public void setIntentosFallidos(Integer intentosFallidos) { this.intentosFallidos = intentosFallidos; }
+    public LocalDateTime getFechaHoraBloqueo() { return fechaHoraBloqueo; }
+    public void setFechaHoraBloqueo(LocalDateTime fechaHoraBloqueo) { this.fechaHoraBloqueo = fechaHoraBloqueo; }
 }

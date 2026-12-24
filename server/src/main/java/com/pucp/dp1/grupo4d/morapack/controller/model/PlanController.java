@@ -6,6 +6,8 @@
 
 package com.pucp.dp1.grupo4d.morapack.controller.model;
 
+import com.pucp.dp1.grupo4d.morapack.service.ProcesosService;
+import com.pucp.dp1.grupo4d.morapack.model.dto.request.UserCodeRequest;
 import com.pucp.dp1.grupo4d.morapack.model.dto.PlanDTO;
 import com.pucp.dp1.grupo4d.morapack.model.dto.request.ImportRequest;
 import com.pucp.dp1.grupo4d.morapack.model.dto.request.ListRequest;
@@ -21,8 +23,10 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api/planes")
 public class PlanController {
     private final PlanService planService;
+    private final ProcesosService procesosService;
 
-    public PlanController(PlanService planService) {
+    public PlanController(PlanService planService, ProcesosService procesosService) {
+        this.procesosService = procesosService;
         this.planService = planService;
     }
 
@@ -44,8 +48,19 @@ public class PlanController {
         return ResponseEntity.ok(response);
     }
 
+    // Bajas: solo dejan la solicitud, las completa ProcesosService
     @PostMapping("/deshabilitar")
-    public ResponseEntity<com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse> deshabilitar(@RequestBody com.pucp.dp1.grupo4d.morapack.model.dto.request.UserCodeRequest request) {
-        return ResponseEntity.ok(planService.deshabilitar(request.getCodigo()));
+    public ResponseEntity<GenericResponse> desactivar(@RequestBody UserCodeRequest request) {
+        return ResponseEntity.ok(procesosService.desactivarPlan(request.getCodigo()));
+    }
+
+    @PostMapping("/reactivar")
+    public ResponseEntity<GenericResponse> reactivar(@RequestBody UserCodeRequest request) {
+        return ResponseEntity.ok(procesosService.reactivarPlan(request.getCodigo()));
+    }
+
+    @PostMapping("/eliminar")
+    public ResponseEntity<GenericResponse> eliminar(@RequestBody UserCodeRequest request) {
+        return ResponseEntity.ok(procesosService.eliminarPlan(request.getCodigo()));
     }
 }

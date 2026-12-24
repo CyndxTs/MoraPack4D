@@ -22,12 +22,16 @@ public class Aeropuerto {
     private Double longitud;
     private Boolean esSede;
     private List<Registro> registros;
+    private List<VentanaCierre> cierres;            // horarios cerrados (eventos de aeropuerto)
+    private LocalDateTime finDeDespacho;            // retiro de sede: desde aquí no salen pedidos nuevos (null = sin retiro)
+    private LocalDateTime inicioDeDesignacion;      // será sede desde aquí: no se usa como escala (null = no aplica)
 
     public Aeropuerto() {
         this.codigo = G4DUtility.Generator.getUniqueString("AER");
         this.capacidad = 0;
         this.esSede = false;
         this.registros = new ArrayList<>();
+        this.cierres = new ArrayList<>();
     }
 
     public Aeropuerto replicar(Map<String, Lote> poolLotes) {
@@ -42,8 +46,29 @@ public class Aeropuerto {
         aeropuerto.latitud = this.latitud;
         aeropuerto.longitud = this.longitud;
         aeropuerto.esSede = this.esSede;
+        aeropuerto.cierres = this.cierres;
+        aeropuerto.finDeDespacho = this.finDeDespacho;
+        aeropuerto.inicioDeDesignacion = this.inicioDeDesignacion;
         this.registros.forEach(r -> aeropuerto.registros.add(r.replicar(poolLotes)));
         return aeropuerto;
+    }
+
+    // ---------- Horarios (eventos de aeropuerto) ----------
+    // ¿Puede salir un pedido nuevo de esta sede en 'salida'?
+    public boolean puedeDespacharEn(LocalDateTime salida) {
+        if (this.finDeDespacho != null && !salida.isBefore(this.finDeDespacho)) return false;
+        return this.cierres.stream().noneMatch(c -> c.seCruzaCon(salida, salida.plusSeconds(1)));
+    }
+
+    // ¿Puede hacer escala aquí un lote entre esos instantes?
+    public boolean admiteEscala(LocalDateTime ingreso, LocalDateTime egreso) {
+        if (this.inicioDeDesignacion != null && egreso.isAfter(this.inicioDeDesignacion)) return false;
+        return this.cierres.stream().noneMatch(c -> c.seCruzaCon(ingreso, egreso));
+    }
+
+    // ¿Puede recibir como destino final un pedido generado en 'generacion'?
+    public boolean admiteEntrega(LocalDateTime ingreso, LocalDateTime egreso, LocalDateTime generacion) {
+        return this.cierres.stream().noneMatch(c -> c.afectaAPedidoDe(generacion) && c.seCruzaCon(ingreso, egreso));
     }
 
     public Lote generarLoteDeProductos(int cantProd) {
@@ -217,4 +242,11 @@ public class Aeropuerto {
     public void setRegistros(List<Registro> registros) {
         this.registros = registros;
     }
+
+    public List<VentanaCierre> getCierres() { return cierres; }
+    public void setCierres(List<VentanaCierre> cierres) { this.cierres = cierres; }
+    public LocalDateTime getFinDeDespacho() { return finDeDespacho; }
+    public void setFinDeDespacho(LocalDateTime finDeDespacho) { this.finDeDespacho = finDeDespacho; }
+    public LocalDateTime getInicioDeDesignacion() { return inicioDeDesignacion; }
+    public void setInicioDeDesignacion(LocalDateTime inicioDeDesignacion) { this.inicioDeDesignacion = inicioDeDesignacion; }
 }

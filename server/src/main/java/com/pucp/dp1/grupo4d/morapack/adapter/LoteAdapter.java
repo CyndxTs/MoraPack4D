@@ -10,14 +10,15 @@ import com.pucp.dp1.grupo4d.morapack.model.algorithm.Lote;
 import com.pucp.dp1.grupo4d.morapack.model.entity.LoteEntity;
 import com.pucp.dp1.grupo4d.morapack.service.model.LoteService;
 import org.springframework.stereotype.Component;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.HashMap;
 import java.util.Map;
 
 @Component
 public class LoteAdapter {
     private final LoteService loteService;
-    private final Map<String, Map<String, Lote>> poolAlgorithm = new HashMap<>();
-    private final Map<String, Map<String, LoteEntity>> poolEntity = new HashMap<>();
+    private final Map<String, Map<String, Lote>> poolAlgorithm = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, LoteEntity>> poolEntity = new ConcurrentHashMap<>();
 
     public LoteAdapter(LoteService loteService) {
         this.loteService = loteService;

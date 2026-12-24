@@ -190,3 +190,27 @@
   white-space: nowrap; max-width: calc(100% - 36px);
   background: rgba(12, 22, 49, 0.92); border: 1px solid var(--trazo); color: var(--tinta-2);
 }
+
+.mis-envios__nota {
+  margin: 0; padding: 10px 12px; border-radius: 10px; font-size: 0.84rem; line-height: 1.45; color: #FFD58A;
+  background: rgba(255, 194, 77, 0.1); border: 1px solid rgba(255, 194, 77, 0.26);
+  a { color: #FFFFFF; text-decoration: underline; text-underline-offset: 3px; }
+}
+
+// ---------- Simular entrega (dentro de los controles del mapa) ----------
+.sim-entrega {
+  display: flex; flex-direction: column; gap: 10px; margin-top: 4px; padding-top: 14px; border-top: 1px solid var(--trazo-suave);
+  &__fila {
+    display: flex; align-items: center; justify-content: space-between;
+    strong { font-size: 0.82rem; font-weight: 600; color: var(--tinta-2); }
+    span { font-size: 0.95rem; font-weight: 650; color: var(--ambar); font-variant-numeric: tabular-nums; }
+  }
+  &__avance {
+    height: 5px; margin-bottom: 4px; border-radius: 999px; overflow: hidden; background: rgba(255, 181, 71, 0.18);
+    span { display: block; height: 100%; background: var(--ambar); transform-origin: left center; }
+  }
+  .segmentado button { height: 30px; padding: 0 6px; font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+  &__acciones { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; .boton { height: 36px; justify-content: center; font-size: 0.88rem; } }
+}
+.sim-entrega__boton.boton { position: absolute; z-index: 900; top: 16px; right: 16px; height: 40px; box-shadow: var(--sombra); }
+.nuevo-pedido__nota { margin: 0 0 18px; }

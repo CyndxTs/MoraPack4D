@@ -29,5 +29,9 @@ texto a ancho normal. Cifras tabulares en tablas y tableros.
 - **Botones**: `.boton--primario` (celeste, texto oscuro), `.boton--fantasma` (borde). Píldoras.
 
 ## Movimiento
-Un solo momento por pantalla: entrada del hero + globo en la portada. Interacciones con `cubic-bezier(0.23, 1, 0.32, 1)`,
-150–220 ms. Nada aparece al hacer scroll.
+Interacciones con `cubic-bezier(0.23, 1, 0.32, 1)`, 150–220 ms. En la portada el movimiento es siempre el mismo motivo, un avión
+que recorre una ruta:
+- **Fondo** (`components/FondoEstelas`): rutas con su avión y estela detrás de toda la página; se atenúan cerca de los textos.
+  También en Términos y Privacidad, más tenue.
+- **Pasos**: el avión une los nodos 1, 2 y 3 en secuencia. **Equipo**: aviones que orbitan las iniciales y pulsos entre tarjetas.
+Todo se pausa fuera de pantalla y queda quieto con "reducir movimiento". El contenido nunca depende de una animación para verse.

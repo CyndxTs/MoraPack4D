@@ -6,6 +6,7 @@
 
 package com.pucp.dp1.grupo4d.morapack.model.entity;
 
+import com.pucp.dp1.grupo4d.morapack.util.Espacio;
 import jakarta.persistence.*;
 import java.time.LocalDateTime;
 import java.util.Objects;
@@ -29,6 +30,9 @@ public class SesionEntity {
 
     @Column(length = 255)
     private String dispositivo;
+
+    @Column(name = "espacio", nullable = false, length = 20)
+    private String espacio = Espacio.REAL;
 
     @Column(name = "fh_inicio", nullable = false)
     private LocalDateTime fechaHoraInicio;
@@ -72,4 +76,6 @@ public class SesionEntity {
     public void setFechaHoraExpiracion(LocalDateTime fechaHoraExpiracion) { this.fechaHoraExpiracion = fechaHoraExpiracion; }
     public LocalDateTime getFechaHoraRevocacion() { return fechaHoraRevocacion; }
     public void setFechaHoraRevocacion(LocalDateTime fechaHoraRevocacion) { this.fechaHoraRevocacion = fechaHoraRevocacion; }
+    public String getEspacio() { return espacio; }
+    public void setEspacio(String espacio) { this.espacio = espacio; }
 }

@@ -86,24 +86,36 @@ export function ahoraSimulado(meta, ahora = Date.now()) {
   return meta.inicioMs + (ahora - meta.realInicioMs) * meta.multiplicador;
 }
 
-// Estado para el panel: { fase, resultado?, pct }
+// Hasta dónde se ve la simulación en el mapa: su fecha fin o el aterrizaje del último vuelo, lo que pase después
+const finVisual = (meta) => Math.max(meta.finMs, meta.ultimoVueloMs ?? 0);
+
+// Guarda la llegada más lejana de las soluciones recibidas (con ella se mide el avance)
+export function anotarUltimoVuelo(id, solucion) {
+  const meta = leerMeta(id);
+  if (!meta) return;
+  let ultimo = meta.ultimoVueloMs ?? 0;
+  (solucion?.vuelosEnTransito ?? []).forEach((v) => { const t = parseServerDateTime(v.fechaHoraLlegada); if (t != null && t > ultimo) ultimo = t; });
+  if (ultimo > (meta.ultimoVueloMs ?? 0)) guardarMeta(id, { ...meta, ultimoVueloMs: ultimo });
+}
+
+// Estado para el panel: { fase, resultado?, pct }. El avance es el de lo que se ve, no el del server (que planifica por
+// adelantado y termina antes): solo llega a 100% cuando el reloj simulado pasó el final y aterrizó el último vuelo.
 //  - iniciando: aún no llega el primer bloque
-//  - curso:     el reloj simulado no llega al fin
-//  - cierre:    la visualización ya llegó al fin, pero el server sigue cerrando la semana (desaloja la ventana de
-//               plazos, unos días simulados más) y luego genera el reporte. Ya se puede ver o quitar.
-//  - fin:       el server terminó (EXITOSO, COLAPSO, FORZADO o ERRONEO)
+//  - curso:     el reloj simulado sigue corriendo (aunque el server ya haya terminado)
+//  - cierre:    la visualización terminó, pero el server sigue cerrando la semana. Ya se puede ver o quitar.
+//  - fin:       terminó en la pantalla y en el server (EXITOSO o COLAPSO), o se cortó (FORZADO, ERRONEO o REINICIO del server)
 //  - colapso:   (además de la fase) la simulación detectó un colapso y sigue hasta su plazo
 export function estadoDeSimulacion(meta, ahora = Date.now()) {
-  const total = Math.max(1, meta.finMs - meta.inicioMs);
-  const simulado = Math.min(meta.finMs, ahoraSimulado(meta, ahora));
-  const pct = Math.max(0, Math.min(100, ((simulado - meta.inicioMs) / total) * 100));
+  const fin = finVisual(meta);
+  const simulado = Math.min(fin, ahoraSimulado(meta, ahora));
+  const pct = Math.max(0, Math.min(100, ((simulado - meta.inicioMs) / Math.max(1, fin - meta.inicioMs)) * 100));
   const colapso = !!meta.colapso || meta.terminada === "COLAPSO";
-  if (["FORZADO", "ERRONEO"].includes(meta.terminada)) return { fase: "fin", resultado: meta.terminada, pct, colapso };
+  if (["FORZADO", "ERRONEO", "REINICIO"].includes(meta.terminada)) return { fase: "fin", resultado: meta.terminada, pct, colapso };
   if (!meta.realInicioMs && !meta.terminada) return { fase: "iniciando", pct: 0, colapso };
-  if (meta.congeladoEn || simulado >= meta.finMs) {
+  if (meta.congeladoEn || (meta.terminada && simulado >= fin)) {
     return meta.terminada ? { fase: "fin", resultado: meta.terminada, pct: 100, colapso } : { fase: "cierre", pct: 100, colapso };
   }
-  return { fase: "curso", pct, colapso };
+  return { fase: "curso", pct: Math.min(99, pct), colapso };
 }
 
 export function leerSolucion(id) {

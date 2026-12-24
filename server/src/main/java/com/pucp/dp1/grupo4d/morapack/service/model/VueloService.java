@@ -44,8 +44,8 @@ public class VueloService {
         return vueloRepository.findAll(pageable).getContent();
     }
 
-    public List<VueloEntity> findAllInRangeByScenario(LocalDateTime fechaHoraInicio, LocalDateTime fechaHoraFin, String tipoEscenario, List<String> codOrigenes) {
-        return vueloRepository.findAllInRangeByScenario(fechaHoraInicio, fechaHoraFin, tipoEscenario, codOrigenes);
+    public List<VueloEntity> findAllInRangeByScenario(String espacio, LocalDateTime fechaHoraInicio, LocalDateTime fechaHoraFin, String tipoEscenario, List<String> codOrigenes) {
+        return vueloRepository.findAllInRangeByScenario(espacio, fechaHoraInicio, fechaHoraFin, tipoEscenario, codOrigenes);
     }
 
     public Optional<VueloEntity> findById(Long id) {

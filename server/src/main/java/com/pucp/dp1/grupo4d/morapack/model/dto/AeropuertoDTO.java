@@ -26,5 +26,10 @@ public class AeropuertoDTO implements DTO {
     private Double latitud;
     private Double longitud;
     private Boolean esSede;
+    private Boolean abierto;
+    private String eventoPendiente;      // evento de aeropuerto que aún no se aplica (CIERRE, REAPERTURA...)
+    private String codEventoPendiente;
+    private String estadoPendiente;      // PROGRAMADO | EN_PROCESO
+    private List<CierreDTO> cierres = new ArrayList<>();
     private List<RegistroDTO> registros = new ArrayList<>();
 }

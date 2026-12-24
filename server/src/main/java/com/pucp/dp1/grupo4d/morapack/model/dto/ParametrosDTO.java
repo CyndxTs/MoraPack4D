@@ -64,4 +64,20 @@ public class ParametrosDTO implements DTO {
     // Reglas del servicio
     private java.math.BigDecimal precioProducto;
     private Integer maxPedidosEnCursoCliente;
+    private Integer maxProductosPedido;
+    private Integer horasLimiteCancelacion;
+
+    // Alertas, conservación, acceso y demo
+    private Integer diasConservacion;
+    private Integer alertaAlmacenAmarillo;
+    private Integer alertaAlmacenRojo;
+    private Integer alertaVueloAmarillo;
+    private Integer alertaVueloRojo;
+    private Integer maxFallosSesion;
+    private Integer minutosBloqueoSesion;
+    private Boolean demoActiva;
+    private Integer maxDemos;
+    private Integer horasBorrarDemo;
+    private Integer maxPedidosDemo;
+    private Integer maxEventosDemo;
 }

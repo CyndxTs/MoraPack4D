@@ -2,7 +2,7 @@ import { SESION_STORAGE_KEY } from "../config";
 import { emitir } from "./eventos";
 
 // La sesión vive en localStorage: la comparten TODAS las pestañas del navegador (una sesión por dispositivo).
-// Forma: { usuario, tokenAcceso, tokenRefresco, expiraAcceso, expiraSesion }  (expira* en epoch ms)
+// Forma: { usuario, tokenAcceso, tokenRefresco, expiraAcceso, expiraSesion, codigoDemo }  (expira* en epoch ms)
 // La sesión dura 12 h desde el inicio (no se extiende); el token de acceso dura 10 min y se renueva solo.
 
 export const ROLES = { CLIENTE: "CLIENTE", TRABAJADOR: "TRABAJADOR", ADMINISTRADOR: "ADMINISTRADOR" };
@@ -38,6 +38,7 @@ export function guardarSesion(respuesta, base = null) {
     tokenRefresco: respuesta.tokenRefresco ?? base?.tokenRefresco,
     expiraAcceso: respuesta.expiraAcceso ?? base?.expiraAcceso,
     expiraSesion: respuesta.expiraSesion ?? base?.expiraSesion,
+    codigoDemo: respuesta.codigoDemo ?? base?.codigoDemo ?? null,
   };
   try { localStorage.setItem(SESION_STORAGE_KEY, JSON.stringify(sesion)); } catch { /* modo privado */ }
   emitir("sesion", sesion);

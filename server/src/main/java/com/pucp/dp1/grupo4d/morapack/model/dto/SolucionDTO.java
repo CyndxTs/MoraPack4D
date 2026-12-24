@@ -20,4 +20,6 @@ public class SolucionDTO implements DTO {
     private List<VueloDTO> vuelosEnTransito =  new ArrayList<>();
     private List<RutaDTO> rutasEnOperacion =  new ArrayList<>();
     private List<PedidoNoAtendidoDTO> pedidosNoAtendidos = new ArrayList<>();
+    private List<PedidoNoAtendidoDTO> pedidosCancelados = new ArrayList<>();   // solo operación: cancelados o vencidos recientes
+    private List<ResumenPlanDTO> historial = new ArrayList<>();                // planes (operación) o bloques (simulación) anteriores
 }

@@ -1,14 +1,18 @@
 import React, { useEffect, useState } from "react";
-import { BarraFiltros, Campo, ConfirmarDeshabilitar, Etiqueta, IconoMas, Modal, PaginaGestion, Paginador, Tabla } from "../../components/Gestion/Gestion";
-import { buscarPaisesPagina, CATALOGO_PAISES, deshabilitarPais, invalidarCatalogo, listarContinentes } from "../../api/catalogos";
+import { BarraFiltros, Campo, Confirmacion, ConfirmarBaja, EstadoBaja, Etiqueta, IconoMas, Modal, PaginaGestion, Paginador, Segmentado, Tabla } from "../../components/Gestion/Gestion";
+import { buscarPaisesPagina, CATALOGO_PAISES, desactivarPais, eliminarPais, invalidarCatalogo, listarContinentes, reactivarPais } from "../../api/catalogos";
 import { registrarPais } from "../../api/importacion";
 import { useNotify } from "../../notifications/NotificationContext";
 import { useTablaServidor } from "../../paginacion/useTablaServidor";
 import { invalidarPaginado } from "../../paginacion/usePaginado";
-import { conTarea } from "../../tareas/bus";
+import { conTarea, olvidarProceso, revisarProcesos } from "../../tareas/bus";
+import { useTareas } from "../../tareas/TareasContext";
+import { useAuth } from "../../auth/AuthContext";
+import { esSoloLectura } from "../../auth/demo";
 
 const husoTexto = (h) => `UTC${h >= 0 ? "+" : "−"}${Math.abs(h)}`;
-const VACIOS = { filtro: "" };
+const VACIOS = { filtro: "", estado: "" };
+const ESTADOS = [{ value: "", label: "Todos" }, { value: "ACTIVO", label: "Activos" }, { value: "EN_BAJA", label: "En proceso" }, { value: "INACTIVO", label: "Desactivados" }];
 
 // Países soportados (cada usuario y cada aeropuerto pertenecen a uno). Búsqueda y paginación en la BD.
 export default function Ubicaciones() {
@@ -16,7 +20,7 @@ export default function Ubicaciones() {
   const [continentes, setContinentes] = useState([]);
   const [borrador, setBorrador] = useState(VACIOS);
   const [panel, setPanel] = useState(false);
-  const [modal, setModal] = useState(null); // "registrar" | { deshabilitar }
+  const [modal, setModal] = useState(null); // "registrar" | { desactivar } | { eliminar }
 
   useEffect(() => { listarContinentes().then((r) => setContinentes(Array.isArray(r) ? r : [])).catch(() => {}); }, []);
 
@@ -28,62 +32,82 @@ export default function Ubicaciones() {
     onError: (e) => notify("danger", e.message),
   });
   const aplicar = (f = borrador) => { tabla.setFiltros(f); setBorrador(f); setPanel(false); };
-  const activos = tabla.filtros.filtro ? [{ clave: "filtro", texto: tabla.filtros.filtro }] : [];
-  const refrescar = () => { invalidarPaginado("paises"); invalidarCatalogo(CATALOGO_PAISES); };
+  const activos = [
+    tabla.filtros.filtro && { clave: "filtro", texto: tabla.filtros.filtro },
+    tabla.filtros.estado && { clave: "estado", texto: ESTADOS.find((e) => e.value === tabla.filtros.estado).label },
+  ].filter(Boolean);
+  const refrescar = () => { ["paises", "aeropuertos", "eventos-aeropuerto"].forEach(invalidarPaginado); invalidarCatalogo(CATALOGO_PAISES); revisarProcesos(); };
+  const { usuario } = useAuth();
+  const { procesos } = useTareas();
+  const soloLectura = esSoloLectura(usuario);
+  const faltaDe = (p) => procesos.find((x) => x.clave === `pais:${p.nombre}`)?.detalle;
+  const reactivar = (p) => conTarea({ titulo: p.estado === "EN_BAJA" ? `Deshaciendo la baja de ${p.nombre}` : `Reactivando ${p.nombre}`, despues: () => { olvidarProceso(`pais:${p.nombre}`); refrescar(); } }, () => reactivarPais(p.nombre)).catch(() => {});
 
   const columnas = [
     { label: "País", key: "nombre", render: (p) => <span className="codigo">{p.nombre}</span> },
     { label: "Continente", key: "continente" },
     { label: "Huso horario", key: "husoHorario", render: (p) => husoTexto(p.husoHorario) },
     { label: "Aeropuertos", key: "cantidadAeropuertos", alinear: "derecha", render: (p) => (p.cantidadAeropuertos ? <Etiqueta tono="info">{p.cantidadAeropuertos}</Etiqueta> : <span className="tenue">0</span>) },
-    {
+    { label: "Estado", key: "estado", render: (p) => <EstadoBaja estado={p.estado} detalle={faltaDe(p)} /> },
+    ...(soloLectura ? [] : [{
       label: "", key: "acciones", alinear: "derecha",
-      render: (p) => (
-        <button type="button" className="accion-tabla accion-tabla--peligro" disabled={p.cantidadAeropuertos > 0}
-          title={p.cantidadAeropuertos > 0 ? "Tiene aeropuertos habilitados: deshabilítalos primero" : undefined}
-          onClick={() => setModal({ deshabilitar: p })}>Deshabilitar</button>
-      ),
-    },
+      render: (p) => (p.estado === "EN_BAJA" ? <button type="button" className="accion-tabla" onClick={() => reactivar(p)}>Deshacer</button>
+        : p.estado === "INACTIVO" ? (
+          <>
+            <button type="button" className="accion-tabla" onClick={() => reactivar(p)}>Reactivar</button>
+            <button type="button" className="accion-tabla accion-tabla--peligro" disabled={p.cantidadAeropuertos > 0} title={p.cantidadAeropuertos > 0 ? "Elimina antes sus aeropuertos" : undefined} onClick={() => setModal({ eliminar: p })}>Eliminar</button>
+          </>
+        ) : <button type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ desactivar: p })}>Desactivar</button>),
+    }]),
   ];
 
   return (
     <PaginaGestion
       titulo="Países"
       descripcion="Países soportados por el sistema. Cada usuario y cada aeropuerto pertenece a uno; su huso horario define la hora que ve el usuario."
-      acciones={<button type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar país</button>}
+      acciones={soloLectura ? null : <button type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar país</button>}
     >
       <BarraFiltros
         onRecargar={tabla.recargar} recargando={tabla.recargando}
         busqueda={tabla.texto} onBusqueda={tabla.cambiarTexto} onBuscar={tabla.aplicarTexto} onLimpiarBusqueda={tabla.limpiarTexto}
         placeholder="Buscar país"
         abierto={panel} onAlternar={() => { setBorrador(tabla.filtros); setPanel((v) => !v); }}
-        activos={activos} onQuitar={() => aplicar(VACIOS)} onLimpiar={() => aplicar(VACIOS)} onAplicar={() => aplicar()}
+        activos={activos} onQuitar={(k) => aplicar({ ...tabla.filtros, [k]: "" })} onLimpiar={() => aplicar(VACIOS)} onAplicar={() => aplicar()}
       >
         <Campo label="Continente">
-          <select value={borrador.filtro} onChange={(e) => setBorrador({ filtro: e.target.value })}>
+          <select value={borrador.filtro} onChange={(e) => setBorrador({ ...borrador, filtro: e.target.value })}>
             <option value="">Todos</option>
             {continentes.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </Campo>
+        <Campo label="Estado" ancho="seg"><Segmentado nombre="Estado" opciones={ESTADOS} value={borrador.estado} onChange={(v) => setBorrador({ ...borrador, estado: v })} /></Campo>
       </BarraFiltros>
       <Tabla columnas={columnas} filas={tabla.filas} cargando={tabla.cargando} clave="nombre" vacio="No hay países con estos filtros." />
       <Paginador pagina={tabla.pagina} total={tabla.totalPaginas} hayMas={tabla.hayMas} onCambiar={tabla.setPagina} />
 
       {modal === "registrar" && <RegistrarPais continentes={continentes} onCerrar={() => setModal(null)} onListo={() => { setModal(null); refrescar(); }} />}
-      {modal?.deshabilitar && (
-        <ConfirmarDeshabilitar
-          titulo={`Deshabilitar ${modal.deshabilitar.nombre}`}
-          descripcion="El país deja de aparecer y ya no se podrá elegir para usuarios ni aeropuertos. No se puede deshacer; su nombre queda libre para registrar otro."
+      {modal?.desactivar && (
+        <ConfirmarBaja
+          titulo={`Desactivar ${modal.desactivar.nombre}`}
+          descripcion={modal.desactivar.cantidadAeropuertos > 0
+            ? "Se registra el cierre de todos sus aeropuertos. Cada uno se cierra cuando terminan los envíos ya aceptados, y con el último el país queda desactivado. Puedes deshacerlo mientras tanto."
+            : "Ya no se podrá elegir para usuarios ni aeropuertos nuevos. Los usuarios que ya lo tienen lo conservan. Puedes reactivarlo cuando quieras."}
           cambios={[
-            { campo: "País", antes: modal.deshabilitar.nombre, despues: "Deshabilitado" },
-            { campo: "Continente", antes: modal.deshabilitar.continente, despues: "—" },
+            { campo: "País", antes: modal.desactivar.nombre, despues: "Desactivado" },
+            ...(modal.desactivar.cantidadAeropuertos > 0 ? [{ campo: "Aeropuertos", antes: `${modal.desactivar.cantidadAeropuertos} abiertos o por cerrar`, despues: "Cerrados" }] : []),
           ]}
           onCerrar={() => setModal(null)}
           onConfirmar={() => {
-            const p = modal.deshabilitar;
+            const p = modal.desactivar;
             setModal(null);
-            conTarea({ titulo: `Deshabilitando ${p.nombre}`, despues: refrescar }, () => deshabilitarPais(p.nombre)).catch(() => {});
+            conTarea({ titulo: `Desactivando ${p.nombre}`, despues: refrescar }, () => desactivarPais(p.nombre)).catch(() => {});
           }} />
+      )}
+      {modal?.eliminar && (
+        <Confirmacion titulo={`Eliminar ${modal.eliminar.nombre}`} accion="Eliminar país" peligro
+          mensaje="Sale de la lista, su nombre queda libre y no se puede deshacer. Sus datos se borran cuando ningún usuario ni aeropuerto lo mencione."
+          onCerrar={() => setModal(null)}
+          onConfirmar={() => { const p = modal.eliminar; setModal(null); conTarea({ titulo: `Eliminando ${p.nombre}`, despues: refrescar }, () => eliminarPais(p.nombre)).catch(() => {}); }} />
       )}
     </PaginaGestion>
   );

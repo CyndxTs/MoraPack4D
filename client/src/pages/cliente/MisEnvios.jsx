@@ -14,24 +14,31 @@ import { usePaginado } from "../../paginacion/usePaginado";
 import { conTarea } from "../../tareas/bus";
 import { formatFecha, parseServerDateTime } from "../../utils/fechas";
 import { zonaCorta } from "../../utils/zona";
-import { estadoDePedido } from "./estadoPedido";
+import { estadoDePedido, puedeCancelarse } from "./estadoPedido";
+import { ahoraDeEntrega, useSimulacionEntrega } from "./simulacionEntrega";
+import SimularEntrega, { ControlesEntrega } from "./SimularEntrega";
+import { useAuth } from "../../auth/AuthContext";
 import "./cliente.scss";
 
-const VISTAS = [{ value: "curso", label: "En curso" }, { value: "entregados", label: "Entregados" }];
+const VISTAS = [{ value: "curso", label: "Activos" }, { value: "entregados", label: "Entregados" }];
 
-// Mis envíos: la operación en el mapa recortada a los pedidos del cliente + su lista (En curso | Entregados).
+// Mis envíos: la operación en el mapa recortada a los pedidos del cliente + su lista (Activos | Entregados).
 // Al elegir un pedido se resaltan sus vuelos y la escala donde espera (entregado: el destino).
 export default function MisEnvios() {
   const notify = useNotify();
-  const { aeropuertos, operacion, pedidos: enCursoCargados, recargando } = useDatosCliente();
+  const { usuario } = useAuth();
+  const { aeropuertos, operacion, pedidos: enCursoCargados, errorPedidos, recargando, condiciones } = useDatosCliente();
+  const sim = useSimulacionEntrega();
+  const simulando = sim.fase === "corriendo";
   const { state } = useLocation();
-  const [escenario, setEscenario] = useState(() => crearEscenarioVacio());
+  const [escenarioReal, setEscenario] = useState(() => crearEscenarioVacio());
   const [vista, setVista] = useState("curso");
   const [elegido, setElegido] = useState(null);
   const [porCancelar, setPorCancelar] = useState(null);
   const [nuevo, setNuevo] = useState(state?.nuevo ?? null);
-  const ahoraReal = useCallback(() => Date.now(), []);
-  const nowMs = useClock(ahoraReal, true, 1000);
+  const ahora = useCallback(() => (simulando ? ahoraDeEntrega() : Date.now()), [simulando]);
+  const nowMs = useClock(ahora, true, simulando ? 200 : 1000);
+  const horasLimite = condiciones?.horasLimiteCancelacion ?? 1;
   const enCurso = enCursoCargados ?? [];
 
   // Entregados: paginados desde el server (10 por página, bloques de 30)
@@ -58,13 +65,25 @@ export default function MisEnvios() {
     return () => clearTimeout(t);
   }, [nuevo]);
 
+  // Durante la simulación el mapa y la lista muestran el plan simulado; al terminar vuelven solos a la operación real
+  const escenario = useMemo(() => (simulando
+    ? aplicarSolucion(crearEscenarioVacio(aeropuertos ? aeropuertosDesdeCatalogo(aeropuertos) : {}), sim.solucion, sim.inicioMs)
+    : escenarioReal), [simulando, sim.solucion, sim.inicioMs, aeropuertos, escenarioReal]);
+  useEffect(() => { if (simulando) { setVista("curso"); setElegido(null); } }, [simulando]);
+
   const ordenes = useMemo(() => new Map(escenario.orders.map((o) => [o.codigo, o])), [escenario.orders]);
   const lista = vista === "curso" ? enCurso : entregados.filas;
   const conRuta = useMemo(() => lista.map((p) => {
     const order = ordenes.get(p.codigo);
-    return { ...p, est: estadoDePedido(p, nowMs), ruta: order ? rutaDePedido(order, escenario, nowMs) : null };
-  }), [lista, ordenes, escenario, nowMs]);
-  const cargandoLista = vista === "curso" ? enCursoCargados === null : entregados.cargando;
+    const ruta = order ? rutaDePedido(order, escenario, nowMs) : null;
+    // Salida y llegada del plan simulado
+    const tramos = simulando && ruta ? ruta.lotes.flatMap((l) => l.tramos).filter((t) => t.inicio != null) : [];
+    const visto = tramos.length ? { ...p, fueAtendido: true, salidaMs: Math.min(...tramos.map((t) => t.inicio)), llegadaMs: Math.max(...tramos.map((t) => t.fin)) } : p;
+    return { ...p, est: estadoDePedido(visto, nowMs, horasLimite), ruta };
+  }), [lista, ordenes, escenario, nowMs, horasLimite, simulando]);
+  const falloLista = vista === "curso" && enCursoCargados === null && !!errorPedidos;
+  const cargandoLista = vista === "curso" ? enCursoCargados === null && !falloLista : entregados.cargando;
+  const porPlanificar = enCurso.some((p) => !p.fueAtendido);
 
   const seleccion = conRuta.find((p) => p.codigo === elegido) ?? null;
   const resaltado = useMemo(() => (seleccion ? resaltadoDePedido(seleccion.ruta, seleccion.codDestino) : null), [seleccion]);
@@ -93,15 +112,26 @@ export default function MisEnvios() {
           </div>
         </header>
 
-        <Segmentado completo nombre="Mostrar" opciones={VISTAS} value={vista} onChange={(v) => { setVista(v); setElegido(null); }} />
+        {usuario?.fechaHoraEliminacion && (
+          <p className="mis-envios__nota">Tu cuenta se eliminará el {formatFecha(parseServerDateTime(usuario.fechaHoraEliminacion))}. <Link to="/cliente/cuenta">Reactivar</Link></p>
+        )}
+        {simulando && <p className="mis-envios__nota">Estás viendo una simulación, no tus envíos reales.</p>}
+        <Segmentado completo nombre="Mostrar" disabled={simulando} opciones={VISTAS} value={vista} onChange={(v) => { setVista(v); setElegido(null); }} />
 
         <ul className="mis-envios__lista">
           {cargandoLista && [0, 1, 2].map((i) => <li key={i} className="envio envio--esqueleto" aria-hidden="true" />)}
-          {!cargandoLista && conRuta.length === 0 && (
+          {falloLista && (
+            <li className="mis-envios__vacio">
+              <strong>No se pudieron cargar tus pedidos</strong>
+              <span>{errorPedidos}</span>
+              <button type="button" className="boton boton--fantasma" onClick={onRecargar} disabled={recargando}>Reintentar</button>
+            </li>
+          )}
+          {!cargandoLista && !falloLista && conRuta.length === 0 && (
             <li className="mis-envios__vacio">
               {vista === "curso" ? (
                 <>
-                  <strong>Nada en curso</strong>
+                  <strong>No tienes pedidos activos</strong>
                   <span>Crea un pedido: eliges el destino y la cantidad, MoraPack planifica la ruta.</span>
                   <Link to="/cliente/pedidos/nuevo" className="boton boton--fantasma">Hacer un pedido</Link>
                 </>
@@ -121,12 +151,12 @@ export default function MisEnvios() {
               subtitulo={`${p.cantidadSolicitada} ${p.cantidadSolicitada === 1 ? "producto" : "productos"} · Destino: ${p.ciudadDestino ?? p.codDestino} (${p.codDestino})`}
               generacionMs={parseServerDateTime(p.fechaHoraGeneracion)}
               vencimientoMs={parseServerDateTime(p.fechaHoraExpiracion)}
-              progreso={p.ruta ? p.ruta.progreso : (vista === "entregados" || ["entregado", "llego"].includes(p.est.clave) ? 1 : 0)}
+              progreso={p.ruta ? p.ruta.progreso : (vista === "entregados" || p.est.clave === "llego" ? 1 : 0)}
               ruta={p.ruta}
               seleccionado={elegido === p.codigo}
               nuevo={nuevo === p.codigo}
               onClick={() => setElegido((c) => (c === p.codigo ? null : p.codigo))}
-              accion={p.cancelable ? <button type="button" className="envio__cancelar" onClick={() => setPorCancelar(p)}>Cancelar pedido</button> : null}
+              accion={!simulando && puedeCancelarse(p, p.est) ? <button type="button" className="envio__cancelar" onClick={() => setPorCancelar(p)}>Cancelar pedido</button> : null}
             />
           ))}
         </ul>
@@ -138,17 +168,23 @@ export default function MisEnvios() {
       <section className="mis-envios__mapa" aria-label="Mapa de mis envíos">
         <ScenarioWorkspace escenario={escenario} nowMs={nowMs} mostrarFlota={false} mostrarPanel={false} resaltado={resaltado}
           controles={(
-            <ControlsDropdown>
-              <ControlRow label={`Hora actual (${zonaCorta()}):`} value={formatFecha(nowMs, true)} color="var(--tinta-3)" />
-              <ControlRow label={`Última planificación (${zonaCorta()}):`} value={escenario.recibidoEn ? formatFecha(escenario.recibidoEn, true) : "—"} />
+            <ControlsDropdown abrirCon={simulando}>
+              <ControlRow label={`${simulando ? "Hora simulada" : "Hora actual"} (${zonaCorta()}):`} value={formatFecha(nowMs, true)} color="var(--tinta-3)" />
+              <ControlRow label={`Última planificación (${zonaCorta()}):`} value={escenario.recibidoEn ? formatFecha(simulando ? sim.planificadaMs : escenario.recibidoEn, true) : "—"} />
+              {simulando && <ControlesEntrega nowMs={nowMs} />}
             </ControlsDropdown>
           )}
-          overlays={escenario.flights.length === 0 && !recargando ? <div className="scenario-banner mis-envios__aviso">Ningún paquete tuyo vuela en este momento</div> : null} />
+          overlays={(
+            <>
+              {escenario.flights.length === 0 && !recargando && !sim.fase && <div className="scenario-banner mis-envios__aviso">{porPlanificar ? "Tus pedidos se están planificando" : "Ningún paquete tuyo vuela en este momento"}</div>}
+              <SimularEntrega hayActivos={enCurso.length > 0} />
+            </>
+          )} />
       </section>
 
       {porCancelar && (
         <Confirmacion titulo={`Cancelar ${porCancelar.codigo}`} accion="Sí, cancelar" peligro
-          mensaje={`Se cancelará el pedido de ${porCancelar.cantidadSolicitada} productos a ${porCancelar.ciudadDestino ?? porCancelar.codDestino}. Solo es posible mientras aún no esté planificado.`}
+          mensaje={`Se cancelará el pedido de ${porCancelar.cantidadSolicitada} productos a ${porCancelar.ciudadDestino ?? porCancelar.codDestino}. Si se está planificando en este momento, se cancela en cuanto termine.`}
           onConfirmar={cancelar} onCerrar={() => setPorCancelar(null)} />
       )}
     </div>

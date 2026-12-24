@@ -70,6 +70,26 @@ public class ParametrosService {
         return result;
     }
 
+    // Parámetros vigentes para el uso interno del server (tareas programadas, límites): se releen de la BD cada minuto
+    // o cuando algo los invalida, así las tareas frecuentes no gastan consultas.
+    private static final long VIGENCIA_MS = 60_000L;
+    private volatile ParametrosEntity copia;
+    private volatile long copiaEn = 0L;
+
+    public ParametrosEntity vigentes() {
+        ParametrosEntity actual = copia;
+        if (actual == null || System.currentTimeMillis() - copiaEn > VIGENCIA_MS) {
+            actual = this.findById(1);
+            copia = actual;
+            copiaEn = System.currentTimeMillis();
+        }
+        return actual;
+    }
+
+    public void invalidar() {
+        copia = null;
+    }
+
     public boolean existsById(Integer id) {
         return parametrosRepository.existsById(id);
     }
@@ -130,6 +150,20 @@ public class ParametrosService {
             parametros.setMaxSimulacionesUsuario(v(dto.getMaxSimulacionesUsuario(), parametros.getMaxSimulacionesUsuario()));
             parametros.setMaxImportacionesUsuario(v(dto.getMaxImportacionesUsuario(), parametros.getMaxImportacionesUsuario()));
             parametros.setMaxExportacionesUsuario(v(dto.getMaxExportacionesUsuario(), parametros.getMaxExportacionesUsuario()));
+            parametros.setDiasConservacion(v(dto.getDiasConservacion(), parametros.getDiasConservacion()));
+            parametros.setAlertaAlmacenAmarillo(v(dto.getAlertaAlmacenAmarillo(), parametros.getAlertaAlmacenAmarillo()));
+            parametros.setAlertaAlmacenRojo(v(dto.getAlertaAlmacenRojo(), parametros.getAlertaAlmacenRojo()));
+            parametros.setAlertaVueloAmarillo(v(dto.getAlertaVueloAmarillo(), parametros.getAlertaVueloAmarillo()));
+            parametros.setAlertaVueloRojo(v(dto.getAlertaVueloRojo(), parametros.getAlertaVueloRojo()));
+            parametros.setMaxFallosSesion(v(dto.getMaxFallosSesion(), parametros.getMaxFallosSesion()));
+            parametros.setMinutosBloqueoSesion(v(dto.getMinutosBloqueoSesion(), parametros.getMinutosBloqueoSesion()));
+            parametros.setDemoActiva(v(dto.getDemoActiva(), parametros.getDemoActiva()));
+            parametros.setMaxDemos(v(dto.getMaxDemos(), parametros.getMaxDemos()));
+            parametros.setHorasBorrarDemo(v(dto.getHorasBorrarDemo(), parametros.getHorasBorrarDemo()));
+            parametros.setMaxPedidosDemo(v(dto.getMaxPedidosDemo(), parametros.getMaxPedidosDemo()));
+            parametros.setMaxEventosDemo(v(dto.getMaxEventosDemo(), parametros.getMaxEventosDemo()));
+            parametros.setMaxProductosPedido(v(dto.getMaxProductosPedido(), parametros.getMaxProductosPedido()));
+            parametros.setHorasLimiteCancelacion(v(dto.getHorasLimiteCancelacion(), parametros.getHorasLimiteCancelacion()));
             validar(parametros);
             this.save(parametros);
             System.out.println("[<] PARAMETROS IMPORTADOS!");
@@ -152,6 +186,19 @@ public class ParametrosService {
         }
     }
 
+    private static void opcion(Integer valor, String nombre, int... validos) {
+        if (valor == null || java.util.Arrays.stream(validos).noneMatch(x -> x == valor)) {
+            throw new G4DException(String.format("%s debe ser uno de estos valores: %s.", nombre, java.util.Arrays.toString(validos).replaceAll("[\\[\\]]", "")));
+        }
+    }
+
+    // Verde hasta 'amarillo' (30 a 70), rojo desde 'rojo' (minRojo a 95) y al menos 10 puntos de amarillo entre ambos
+    private static void alerta(Integer amarillo, Integer rojo, int minRojo, String nombre) {
+        rango(amarillo, 30, 70, "El fin del verde en la alerta de " + nombre, "%");
+        rango(rojo, minRojo, 95, "El inicio del rojo en la alerta de " + nombre, "%");
+        if (rojo - amarillo < 10) throw new G4DException(String.format("En la alerta de %s debe haber al menos 10 puntos entre el verde y el rojo.", nombre));
+    }
+
     private static String fmt(double x) {
         return (x == Math.rint(x)) ? String.valueOf((long) x) : String.valueOf(x);
     }
@@ -165,7 +212,7 @@ public class ParametrosService {
         rango(p.getMaxHorasEstancia(), 1, 24, "La estancia máxima", " h");
         if (p.getMinHorasEstancia() >= p.getMaxHorasEstancia()) throw new G4DException("La estancia mínima debe ser menor que la estancia máxima.");
         rango(p.getPrecioProducto(), 0.01, 99999999.99, "El precio del producto", " USD");
-        rango(p.getMaxPedidosEnCursoCliente(), 5, 15, "El máximo de pedidos en curso por cliente", "");
+        rango(p.getMaxPedidosEnCursoCliente(), 1, 10, "El máximo de pedidos en curso por cliente", "");
         rango(p.getProbabilidadReplanificacion(), 0.05, 0.50, "La probabilidad de replanificación aleatoria", "");
         rango(p.getDMin(), 0.005, 0.050, "La diferencia mínima considerable", "");
         rango(p.getIMax(), 1, 5, "Los intentos de exploración inicial", "");
@@ -183,11 +230,23 @@ public class ParametrosService {
         rango(p.getFactorDeDisposicionOperacional(), 1000, 5000, "El factor de disposición operacional", "");
         double suma = p.getFactorDeUtilizacionTemporal() + p.getFactorDeDesviacionEspacial() + p.getFactorDeDisposicionOperacional();
         if (Math.abs(suma - 10000) > 0.5) throw new G4DException("Los factores de utilización temporal, desviación espacial y disposición operacional deben sumar 10 000.");
-        rango(p.getMinutosEsperaReplanificacion(), 10, 60, "La espera para replanificar", " min");
+        rango(p.getMinutosEsperaReplanificacion(), 5, 30, "La espera para replanificar", " min");
         rango(p.getMinutosUmbralReplanificacion(), MIN_MINUTOS_UMBRAL, MAX_MINUTOS_UMBRAL, "El umbral de replanificación", " min");
         rango(p.getMinutosEsperaPurga(), 60, 180, "La espera entre purgas", " min");
-        rango(p.getMaxSimulacionesUsuario(), 1, 5, "El máximo de simulaciones por usuario", "");
-        rango(p.getMaxImportacionesUsuario(), 1, 5, "El máximo de importaciones por usuario", "");
-        rango(p.getMaxExportacionesUsuario(), 1, 5, "El máximo de exportaciones por usuario", "");
+        rango(p.getMaxSimulacionesUsuario(), 1, 3, "El máximo de simulaciones por trabajador", "");
+        rango(p.getMaxImportacionesUsuario(), 1, 3, "El máximo de importaciones por trabajador", "");
+        rango(p.getMaxExportacionesUsuario(), 1, 3, "El máximo de reportes por trabajador", "");
+        rango(p.getFactorDeLejania(), 0.001, 0.020, "El factor de lejanía", "");
+        rango(p.getMaxProductosPedido(), 1, 999, "El máximo de productos por pedido", "");
+        rango(p.getHorasLimiteCancelacion(), 1, 6, "El límite para cancelar", " h");
+        opcion(p.getDiasConservacion(), "El tiempo de conservación de datos terminados", 7, 14, 21, 28);
+        alerta(p.getAlertaAlmacenAmarillo(), p.getAlertaAlmacenRojo(), 60, "almacenes");
+        alerta(p.getAlertaVueloAmarillo(), p.getAlertaVueloRojo(), 70, "vuelos");
+        rango(p.getMaxFallosSesion(), 3, 5, "El límite de fallos al iniciar sesión", "");
+        opcion(p.getMinutosBloqueoSesion(), "El tiempo de espera tras los fallos", 5, 10, 15);
+        rango(p.getMaxDemos(), 1, 5, "La cantidad máxima de demos", "");
+        opcion(p.getHorasBorrarDemo(), "El tiempo para borrar una demo", 1, 6, 12, 24, 48, 72);
+        opcion(p.getMaxPedidosDemo(), "El máximo de pedidos de simulación por demo", 500, 1000, 1500, 2000);
+        opcion(p.getMaxEventosDemo(), "El máximo de eventos de simulación por demo", 100, 200, 300, 400, 500);
     }
 }

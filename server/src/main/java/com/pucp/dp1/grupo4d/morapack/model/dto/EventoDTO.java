@@ -22,4 +22,5 @@ public class EventoDTO implements DTO {
     private Integer nuevaCapacidad;
     private String codPlan;
     private String tipoEscenario;
+    private Boolean anulacionSolicitada;
 }

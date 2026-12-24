@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Campo, Modal, Selector } from "../../components/Gestion/Gestion";
 import { useNotify } from "../../notifications/NotificationContext";
-import { obtenerCondiciones, registrarMiPedido } from "../../api/cliente";
-import { cargarAeropuertos, refrescarPedidosEnCurso } from "./datosCliente";
+import { registrarMiPedido } from "../../api/cliente";
+import { Link } from "react-router-dom";
+import { useAuth } from "../../auth/AuthContext";
+import { cargarAeropuertos, cargarCondiciones, refrescarPedidosEnCurso } from "./datosCliente";
 import { conTarea } from "../../tareas/bus";
 import { useClock } from "../../scenario/useClock";
 import { formatFecha } from "../../utils/fechas";
@@ -18,12 +20,14 @@ export default function NuevoPedido() {
   const [cantidad, setCantidad] = useState("");
   const [confirmar, setConfirmar] = useState(false);
   const [error, setError] = useState(null);
-  const enviando = false;
+  const { usuario, codigoDemo } = useAuth();
+  const enBaja = !!usuario?.enBaja;
+  const enviando = enBaja;
   const ahora = useClock(React.useCallback(() => Date.now(), []), true, 1000);
 
   useEffect(() => {
     let vivo = true;
-    Promise.all([cargarAeropuertos(), obtenerCondiciones()])
+    Promise.all([cargarAeropuertos(), cargarCondiciones()])
       .then(([a, c]) => { if (vivo) { setAeropuertos(a); setCondiciones(c); } })
       .catch((e) => notify("danger", e.message));
     return () => { vivo = false; };
@@ -33,7 +37,7 @@ export default function NuevoPedido() {
   const opciones = useMemo(() => aeropuertos.map((a) => ({
     value: a.codigo,
     label: `${a.ciudad}, ${a.pais}`,
-    detalle: a.esSede ? `${a.codigo} · sede` : a.codigo,
+    detalle: a.abierto === false ? `${a.codigo} · cerrado` : a.esSede ? `${a.codigo} · sede` : a.codigo,
   })), [aeropuertos]);
 
   const elegido = aeropuertos.find((a) => a.codigo === destino);
@@ -75,6 +79,8 @@ export default function NuevoPedido() {
           <h1>Nuevo pedido</h1>
           <p>Dinos a dónde va y cuántos productos son. MoraPack elige la sede de salida y la ruta más rápida.</p>
         </header>
+        {enBaja && <p className="mis-envios__nota nuevo-pedido__nota">Tu cuenta está en proceso de baja y no puede hacer pedidos nuevos. <Link to="/cliente/cuenta">Ver mi cuenta</Link></p>}
+        {codigoDemo && <p className="mis-envios__nota nuevo-pedido__nota">Estás en la demo: este pedido no se enviará de verdad.</p>}
 
         <form className="nuevo-pedido__cuerpo" onSubmit={enviar} noValidate>
           <section className="tarjeta nuevo-pedido__form">
@@ -97,7 +103,7 @@ export default function NuevoPedido() {
             </Campo>
             {error && <p className="modal2__error" role="alert">{error}</p>}
             <div className="nuevo-pedido__acciones">
-              <button type="submit" className="boton boton--primario" disabled={!destino || !cantidadValida}>Confirmar pedido</button>
+              <button type="submit" className="boton boton--primario" disabled={enBaja || !destino || !cantidadValida}>Confirmar pedido</button>
             </div>
           </section>
 

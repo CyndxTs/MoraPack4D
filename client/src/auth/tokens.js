@@ -26,7 +26,7 @@ export function refrescar() {
         const actual = leerSesion();
         if (actual && actual.tokenRefresco === s.tokenRefresco) {
           borrarSesion();
-          emitir("sesion-expirada", e.response?.data?.mensaje);
+          emitir("sesion-expirada", e.response?.data);
         }
         return null;
       }

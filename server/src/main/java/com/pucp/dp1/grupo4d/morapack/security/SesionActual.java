@@ -6,6 +6,7 @@
 
 package com.pucp.dp1.grupo4d.morapack.security;
 
+import com.pucp.dp1.grupo4d.morapack.util.Espacio;
 import com.pucp.dp1.grupo4d.morapack.model.enumeration.TipoUsuario;
 import com.pucp.dp1.grupo4d.morapack.model.exception.G4DAuthException;
 import org.springframework.security.core.Authentication;
@@ -28,5 +29,14 @@ public final class SesionActual {
 
     public static boolean esAdministrador() {
         return obtener().map(p -> p.rol() == TipoUsuario.ADMINISTRADOR).orElse(false);
+    }
+
+    // Espacio de datos de la petición en curso ('REAL' o el código del visitante demo)
+    public static String espacio() {
+        return obtener().map(UsuarioPrincipal::espacio).orElse(Espacio.REAL);
+    }
+
+    public static boolean esDemo() {
+        return Espacio.esDemo(espacio());
     }
 }

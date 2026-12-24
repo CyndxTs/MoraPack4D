@@ -1,13 +1,8 @@
 import { formatFecha } from "../utils/fechas";
 import React, { useState } from "react";
+import { COLOR_NIVEL, nivelDe } from "./alertas";
 
-// Helper para obtener color según porcentaje
-// Mismos umbrales que la leyenda: aeropuertos 50/80 %, aviones 50/90 %
-const getProgressColor = (percentage, alto = 80) => {
-  if (percentage < 50) return "var(--ok)";
-  if (percentage < alto) return "var(--aviso)";
-  return "var(--alerta)";
-};
+const colorDe = (tipo, pct) => COLOR_NIVEL[nivelDe(tipo, pct)];
 
 // === TOOLTIP AEROPUERTO ===
 export function AirportTooltipContent({
@@ -26,7 +21,7 @@ export function AirportTooltipContent({
   );
 
   // Obtenemos el color dinámico
-  const barColor = getProgressColor(ocupPct);
+  const barColor = colorDe("almacen", ocupPct);
 
   const isSalidas = tab === "salidas";
   const flightsSource = isSalidas ? vuelosQueSalen : vuelosQueLlegan;
@@ -43,7 +38,7 @@ export function AirportTooltipContent({
           {airport.city} ({airport.code})
         </span>
         <span className="airport-popup__code">
-          {airport.esSede ? "Sede" : "Destino"}
+          {airport.abierto === false ? "Cerrado" : airport.esSede ? "Sede" : "Destino"}
         </span>
       </div>
 
@@ -179,7 +174,7 @@ export function PlaneTooltipContent({
       ? Math.round((flight.capacity * 100) / flight.planeCapacity)
       : 0;
 
-  const barColor = getProgressColor(ocupPct, 90);
+  const barColor = colorDe("vuelo", ocupPct);
 
   return (
     <div

@@ -7,17 +7,18 @@ import { invalidarCatalogo } from "../paginacion/useCatalogo";
 import { escuchar } from "../auth/eventos";
 import { useAuth } from "../auth/AuthContext";
 import { ROLES } from "../auth/session";
-import { normalizarEstado, suscribir, alPerderConexion, reconectar } from "../realtime/stompClient";
+import { normalizarEstado, suscribir, alCambiarConexion, alPerderConexion, reconectar } from "../realtime/stompClient";
 import { conReintentos } from "./bus";
+import { listarProcesos } from "../api/catalogos";
 import {
-  actualizarMetaGuardada, borrarSimulacion, borrarTodasLasSimulaciones, estadoDeSimulacion, guardarMeta, leerMeta,
+  actualizarMetaGuardada, ahoraSimulado, anotarUltimoVuelo, borrarSimulacion, borrarTodasLasSimulaciones, estadoDeSimulacion, guardarMeta, leerMeta,
   listarSimulaciones, metaDesdeServer,
 } from "../pages/trabajador/Simulacion/simulacionStorage";
 
 /**
  * Panel global de tareas (abajo a la derecha, sobre todas las pantallas), al estilo de las subidas de Google Drive.
  * Muestra lo que corre en segundo plano para el usuario:
- *  - Importaciones de archivos (hasta 5 a la vez por usuario).
+ *  - Importaciones de archivos (hasta 3 a la vez por usuario).
  *  - Simulaciones (hasta 3 abiertas por usuario): avance según el tiempo simulado; no se quitan solas.
  *  - Tareas del sistema: salud del server/BD al entrar, cargar/actualizar la operación, preparar la simulación...
  * Reglas (PanelTareas): una tarea exitosa se va sola a los 3 s con el panel maximizado; minimizado, cuando todo termina
@@ -31,10 +32,21 @@ const TareasContext = createContext(null);
 
 const STORAGE_IMPORTACIONES = "morapack.importaciones";
 const STORAGE_VERIFICAR_SALUD = "morapack.verificarSalud";
-export const MAX_IMPORTACIONES = 5;
-// Tope local de la UI; el límite real por usuario lo pone el admin en Parámetros y lo valida el server
-export const MAX_SIMULACIONES = 5;
+// Topes por cuenta hasta que /task-list traiga los de Parámetros (en una demo son 1). El server los valida igual.
+export const MAX_IMPORTACIONES = 3;
+export const MAX_SIMULACIONES = 3;
 export const ETIQUETA_TIPO = { PEDIDOS: "Pedidos", PLANES: "Planes de vuelo", EVENTOS: "Eventos", AEROPUERTOS: "Aeropuertos" };
+// Tablas que cambian al completarse cada tipo de proceso
+const RECURSOS_DE_PROCESO = { PLAN: ["planes"], PAIS: ["paises", "aeropuertos"], USUARIO: ["usuarios"], EVENTO_AEROPUERTO: ["eventos-aeropuerto", "aeropuertos", "paises"] };
+// Simulaciones de este navegador que el server ya no tiene: se reinició y se canceló lo que corría
+function cancelarPerdidas(codUsuario, enServer = new Set()) {
+  listarSimulaciones().filter((s) => (!s.codUsuario || s.codUsuario === codUsuario) && !s.terminada && !enServer.has(s.id)).forEach((s) => {
+    obtenerEstadoSimulacion(s.id).then((e) => {
+      const meta = leerMeta(s.id);
+      if (e?.existe === false && meta && !meta.terminada) actualizarMetaGuardada(s.id, { terminada: "REINICIO", congeladoEn: ahoraSimulado(meta), mensajeColapso: "El servidor se reinició y la simulación se canceló. Sus pedidos siguen guardados: puedes volver a iniciarla." });
+    }).catch(() => {});
+  });
+}
 const RECURSO_TIPO = { PEDIDOS: "pedidos", PLANES: "planes", EVENTOS: "eventos", AEROPUERTOS: "aeropuertos" };
 // Una importación en cola puede pasar un buen rato sin noticias del server
 const SILENCIO_IMPORTACION_MS = 10 * 60 * 1000;
@@ -84,6 +96,7 @@ export function TareasProvider({ children }) {
 
   // ---------------- Importaciones ----------------
   const [importaciones, setImportaciones] = useState([]);
+  const [limites, setLimites] = useState({ importaciones: MAX_IMPORTACIONES, simulaciones: MAX_SIMULACIONES });
   const oyentes = useRef(new Set());
   const seguidas = useRef(new Set());
 
@@ -138,8 +151,8 @@ export function TareasProvider({ children }) {
 
   const iniciar = useCallback(async ({ archivo, request, tipo }) => {
     const enCurso = importaciones.filter((t) => t.estado === "cargando").length;
-    if (enCurso >= MAX_IMPORTACIONES) {
-      throw new Error(`Ya tienes ${MAX_IMPORTACIONES} importaciones en curso. Espera a que termine una para subir otro archivo.`);
+    if (enCurso >= limites.importaciones) {
+      throw new Error(`Ya tienes ${limites.importaciones} ${limites.importaciones === 1 ? "importación" : "importaciones"} en curso. Espera a que termine para subir otro archivo.`);
     }
     // La subida es una llamada al server: 30 s por intento y 3 intentos. Con el 200 el seguimiento pasa al WebSocket.
     const id = await conReintentos(() => lanzarImportacionDeArchivo(archivo, request));
@@ -147,7 +160,7 @@ export function TareasProvider({ children }) {
     setImportaciones((prev) => { const sig = [...prev, tarea]; guardarImportaciones(sig); return sig; });
     seguir(tarea);
     return id;
-  }, [importaciones, seguir]);
+  }, [importaciones, seguir, limites.importaciones]);
 
   const alTerminar = useCallback((fn) => {
     oyentes.current.add(fn);
@@ -239,6 +252,49 @@ export function TareasProvider({ children }) {
     });
   }, [esTrabajador, ponerTarea]);
 
+  // ---------------- Bajas y eventos que el server todavía está completando ----------------
+  const [procesos, setProcesos] = useState([]);
+  const procesosRef = useRef(new Map());
+  const ocultos = useRef(new Set());
+  useEffect(() => {
+    if (!puedeImportar) return undefined;
+    let vivo = true;
+    let timer = null;
+    const consultar = async () => {
+      clearTimeout(timer);
+      let lista = null;
+      if (document.visibilityState !== "hidden") {
+        try { lista = await listarProcesos(); } catch { /* se reintenta en la siguiente vuelta */ }
+      }
+      if (!vivo) return;
+      if (lista) {
+        const ahoraVan = new Map(lista.map((p) => [p.clave, p]));
+        procesosRef.current.forEach((p, clave) => {
+          if (ahoraVan.has(clave)) return;
+          (RECURSOS_DE_PROCESO[p.tipo] ?? []).forEach((r) => { invalidarPaginado(r); invalidarCatalogo(r); });
+          if (!ocultos.current.delete(clave)) ponerTarea(`proceso:${clave}`, { titulo: p.titulo, detalle: "El proceso terminó.", estado: "ok", cancelar: null });
+        });
+        procesosRef.current = ahoraVan;
+        setProcesos(lista);
+        lista.filter((p) => !ocultos.current.has(p.clave)).forEach((p) => ponerTarea(`proceso:${p.clave}`, {
+          titulo: p.titulo, subtitulo: p.detalle, detalle: "Se completa solo en el servidor. Puedes seguir trabajando o cerrar sesión.", estado: "cargando", textoCancelar: "Ocultar del panel (el proceso sigue)",
+          cancelar: () => { ocultos.current.add(p.clave); quitarTarea(`proceso:${p.clave}`); },
+        }));
+      }
+      timer = setTimeout(consultar, procesosRef.current.size ? 15000 : 90000);
+    };
+    consultar();
+    const quitar = [
+      escuchar("procesos", consultar),
+      escuchar("proceso-olvidar", (clave) => {
+        procesosRef.current.delete(clave);
+        setProcesos((prev) => prev.filter((p) => p.clave !== clave));
+        quitarTarea(`proceso:${clave}`);
+      }),
+    ];
+    return () => { vivo = false; clearTimeout(timer); quitar.forEach((q) => q()); procesosRef.current = new Map(); ocultos.current.clear(); setProcesos([]); };
+  }, [codUsuario, puedeImportar, ponerTarea, quitarTarea]);
+
   // ---------------- Simulaciones (meta en localStorage; el server es quien las recuerda por usuario) ----------------
   const [simulaciones, setSimulaciones] = useState(() => listarSimulaciones());
   const [ahora, setAhora] = useState(Date.now());
@@ -288,12 +344,37 @@ export function TareasProvider({ children }) {
     return () => quitar.forEach((q) => q());
   }, [idsVivos]);
 
+  // La conexión volvió tras una caída: si fue un reinicio, lo que estaba en curso se cancela al momento
+  useEffect(() => {
+    if (!esTrabajador) return undefined;
+    let cayo = false;
+    return alCambiarConexion((ok) => {
+      if (!ok) cayo = true;
+      else if (cayo) { cayo = false; cancelarPerdidas(codUsuario); }
+    });
+  }, [esTrabajador, codUsuario]);
+
+  // El server terminó antes que la pantalla: se pide el último plan para saber cuándo aterriza el último vuelo (si la
+  // simulación no está abierta, sus bloques no llegaron a este panel)
+  const porMedir = misSimulaciones.filter((s) => ["EXITOSO", "COLAPSO"].includes(s.terminada) && !s.congeladoEn && !s.medida).map((s) => s.id).join(",");
+  useEffect(() => {
+    if (!porMedir) return;
+    porMedir.split(",").forEach((id) => {
+      actualizarMetaGuardada(id, { medida: true });
+      obtenerEstadoSimulacion(id).then((e) => anotarUltimoVuelo(id, e?.solucion)).catch(() => {});
+    });
+  }, [porMedir]);
+
+  // El avance nunca retrocede, aunque un bloque nuevo traiga vuelos que aterrizan más tarde
+  const pctMax = useRef(new Map());
+
   // ---------------- Al iniciar sesión: rearmar el panel con lo que el server tiene del usuario ----------------
   useEffect(() => {
     if (!puedeImportar) return undefined;
     let vivo = true;
     listarTareas().then((r) => {
       if (!vivo) return;
+      setLimites({ importaciones: r?.maxImportaciones ?? MAX_IMPORTACIONES, simulaciones: r?.maxSimulaciones ?? MAX_SIMULACIONES });
       (r?.tareas ?? []).forEach((t) => {
         if (t.tipo === "IMPORTACION") {
           const tarea = nuevaImportacion({ id: t.id, nombre: t.nombre ?? "Archivo", tipo: t.subtipo, inicio: t.inicioMs, proceso: "Reconectando..." });
@@ -312,11 +393,7 @@ export function TareasProvider({ children }) {
       // Simulaciones guardadas en este navegador que el server ya no tiene (se reinició): se marcan terminadas
       if (esTrabajador) {
         const ids = new Set((r?.tareas ?? []).filter((t) => t.tipo === "SIMULACION").map((t) => t.id));
-        listarSimulaciones().filter((s) => s.codUsuario === codUsuario && !s.terminada && !ids.has(s.id)).forEach((s) => {
-          obtenerEstadoSimulacion(s.id).then((e) => {
-            if (e?.existe === false) actualizarMetaGuardada(s.id, { terminada: "ERRONEO", mensajeColapso: "El server se reinició y la simulación se perdió." });
-          }).catch(() => {});
-        });
+        cancelarPerdidas(codUsuario, ids);
       }
     }).catch(() => { /* sin server: el panel sigue con lo local */ });
     return () => { vivo = false; };
@@ -338,6 +415,7 @@ export function TareasProvider({ children }) {
     importaciones.forEach((t) => lista.push({ ...t, clase: "importacion" }));
     misSimulaciones.forEach((s) => {
       const e = estadoDeSimulacion(s, ahora);
+      if (e.fase === "curso") { e.pct = Math.max(e.pct, pctMax.current.get(s.id) ?? 0); pctMax.current.set(s.id, e.pct); }
       // "cierre" ya cuenta como completada para el usuario (check + X), aunque el server siga generando el reporte
       const estado = e.fase === "cierre" ? "ok"
         : e.fase === "fin" ? (e.resultado === "EXITOSO" ? "ok" : e.resultado === "ERRONEO" ? "error" : "aviso")
@@ -383,10 +461,12 @@ export function TareasProvider({ children }) {
   const tareasActivas = useMemo(() => ({
     importaciones: importaciones.filter((t) => t.estado === "cargando"),
     simulaciones: tareas.filter((t) => t.clase === "simulacion" && t.estado === "cargando"),
+    exportaciones: tareas.filter((t) => t.clase === "sistema" && t.tipo === "exportacion" && t.estado === "cargando"),
+    entregas: tareas.filter((t) => t.clase === "sistema" && t.tipo === "simulacion-entrega" && t.estado === "cargando"),
   }), [importaciones, tareas]);
 
   const pedirSalida = useCallback(async (salir) => {
-    if (!tareasActivas.importaciones.length && !tareasActivas.simulaciones.length) return salir();
+    if (!Object.values(tareasActivas).some((l) => l.length)) return salir();
     setSalida({ salir });
     return undefined;
   }, [tareasActivas]);
@@ -407,12 +487,14 @@ export function TareasProvider({ children }) {
     // sistema
     ponerTarea, quitarTarea,
     // panel
-    tareas, quitar, reintentar, vaciarTerminadas, descartarSimulacion,
-    cupoImportaciones: Math.max(0, MAX_IMPORTACIONES - importaciones.filter((t) => t.estado === "cargando").length),
+    tareas, quitar, reintentar, vaciarTerminadas, descartarSimulacion, procesos,
+    cupoImportaciones: Math.max(0, limites.importaciones - importaciones.filter((t) => t.estado === "cargando").length),
+    maxImportaciones: limites.importaciones,
+    maxSimulaciones: limites.simulaciones,
     simulacionesAbiertas: misSimulaciones.length,
     // salida
     pedirSalida, salida, tareasActivas, resolverSalida,
-  }), [iniciar, alTerminar, ponerTarea, quitarTarea, tareas, quitar, reintentar, vaciarTerminadas, descartarSimulacion, importaciones, misSimulaciones.length, pedirSalida, salida, tareasActivas, resolverSalida]);
+  }), [iniciar, alTerminar, ponerTarea, quitarTarea, tareas, quitar, reintentar, vaciarTerminadas, descartarSimulacion, procesos, importaciones, misSimulaciones.length, pedirSalida, salida, tareasActivas, resolverSalida, limites]);
 
   return <TareasContext.Provider value={value}>{children}</TareasContext.Provider>;
 }

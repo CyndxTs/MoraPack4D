@@ -107,10 +107,14 @@ public class Plan {
         if(instancia.cancelada() || instancia.capacidad() <= 0) return false;
         LocalDateTime vInstanteDeSalida = instancia.salida(), vInstanteDeLLegada = instancia.llegada();
         if(vInstanteDeSalida.isBefore(origInstanteMinimoDeEgreso) || (!this.origen.getEsSede() && vInstanteDeSalida.isAfter(origInstanteMaximoDeEgreso)) || vInstanteDeLLegada.isAfter(instanteLimite)) return false;
+        // Horarios de los aeropuertos: la sede despacha, la escala admite al lote todo lo que podría quedarse y el destino está abierto
+        if(this.origen.getEsSede() && !this.origen.puedeDespacharEn(vInstanteDeSalida)) return false;
+        boolean esDestinoFinal = this.destino.equals(destino);
+        LocalDateTime finEnDestino = vInstanteDeLLegada.plusMinutes((long)(60*(esDestinoFinal ? problematica.maxHorasDeRecojo : problematica.maxHorasDeEstancia)));
+        if(esDestinoFinal ? !this.destino.admiteEntrega(vInstanteDeLLegada, finEnDestino, problematica.generacionEnCurso) : !this.destino.admiteEscala(vInstanteDeLLegada, finEnDestino)) return false;
         // Las sedes tienen capacidad infinita: solo se valida la capacidad del origen si es un aeropuerto intermedio
         int origCapDisp = (this.origen.getEsSede()) ? Integer.MAX_VALUE : this.origen.obtenerCapacidadDisponible(origInstanteDeIngreso, vInstanteDeSalida);
-        LocalDateTime destInstanteMaximoDeEgreso = vInstanteDeLLegada.plusMinutes((long)(60*((!this.destino.equals(destino)) ? problematica.maxHorasDeEstancia : problematica.maxHorasDeRecojo)));
-        int destCapDisp = this.destino.obtenerCapacidadDisponible(vInstanteDeLLegada, destInstanteMaximoDeEgreso);
+        int destCapDisp = this.destino.obtenerCapacidadDisponible(vInstanteDeLLegada, finEnDestino);
         Vuelo vuelo = obtenerVueloActivo(instanteDeReferenciaActual, vuelosActivos);
         return origCapDisp > 0 && destCapDisp > 0 && (vuelo == null || (!vuelo.equals(vueloReplanificado) && vuelo.getCapacidadDisponible() > 0));
     }

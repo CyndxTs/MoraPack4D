@@ -269,9 +269,24 @@ public class Ruta {
         ).toList();
     }
 
+    // ¿Los vuelos desde la posición 'desde' respetan los horarios de los aeropuertos para el pedido que se está enrutando?
+    private boolean respetaHorarios(Problematica problematica, int desde) {
+        for (int i = desde; i < this.vuelos.size(); i++) {
+            Vuelo vuelo = this.vuelos.get(i);
+            if (vuelo.getPlan().getOrigen().getEsSede() && !vuelo.getPlan().getOrigen().puedeDespacharEn(vuelo.getFechaHoraSalida())) return false;
+            Aeropuerto llegada = vuelo.getPlan().getDestino();
+            LocalDateTime ingreso = vuelo.getFechaHoraLlegada();
+            boolean esFinal = i + 1 == this.vuelos.size();
+            LocalDateTime egreso = esFinal ? ingreso.plusMinutes((long)(60*problematica.maxHorasDeRecojo)) : this.vuelos.get(i + 1).getFechaHoraSalida();
+            if (esFinal ? !llegada.admiteEntrega(ingreso, egreso, problematica.generacionEnCurso) : !llegada.admiteEscala(ingreso, egreso)) return false;
+        }
+        return true;
+    }
+
     public Boolean esAlcanzable(Problematica problematica, LocalDateTime instanteDeReferencia, LocalDateTime instanteLimite) {
         if(!this.fechaHoraSalida.isAfter(instanteDeReferencia)) return false;
         if(this.fechaHoraLlegada.isAfter(instanteLimite)) return false;
+        if(!this.respetaHorarios(problematica, 0)) return false;
         return this.obtenerCapacidadDisponible(problematica) > 0;
     }
 
@@ -283,6 +298,7 @@ public class Ruta {
             if (vuelo.getPlan().getOrigen().equals(aeropuerto)) {
                 if (!vuelo.getFechaHoraSalida().isAfter(instanteDeReferencia) || vuelo.getFechaHoraSalida().isBefore(origInstanteMinimoDeEgreso)) return false;
                 if (vuelo.getFechaHoraLlegada().isAfter(instanteLimite) || vuelo.getFechaHoraSalida().isAfter(origInstanteMaximoDeEgreso)) return false;
+                if (!this.respetaHorarios(problematica, this.vuelos.indexOf(vuelo))) return false;
                 return this.obtenerCapacidadDisponibleDesdeAeropuerto(problematica, aeropuerto) > 0;
             }
         }

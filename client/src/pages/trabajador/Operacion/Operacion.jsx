@@ -33,7 +33,7 @@ const TAREA_CARGA = {
 // Genera el reporte (txt + pdf) de la operación como tarea del panel; devuelve el archivo
 async function generarReporteOperacion() {
   const idTransaccion = `OP${Date.now()}`;
-  await conTarea({ titulo: "Generando reporte de la operación", tituloOk: "Reporte de la operación listo", reintentable: false }, async ({ aceptada }) => {
+  await conTarea({ titulo: "Generando reporte de la operación", tituloOk: "Reporte de la operación listo", reintentable: false, tipo: "exportacion" }, async ({ aceptada }) => {
     await prepararSeguimientoDeExportaciones();
     const idExportacion = await iniciarExportacion(idTransaccion, "OPERACION");
     aceptada(); // el server ya empezó: sin timeout ni reintentos, el final llega por WebSocket
@@ -43,6 +43,8 @@ async function generarReporteOperacion() {
   });
   return { nombre: nombreDeReporte("OPERACION", idTransaccion), ruta: CARPETA_EXPORTACION };
 }
+
+const KEY_AVISO_CERRADO = "morapack.avisoSinAtenderCerrado";
 
 // Vista principal del trabajador: la operación en tiempo real (reloj real, mostrado en la zona de la sesión)
 export default function Operacion() {
@@ -58,6 +60,12 @@ export default function Operacion() {
   // Se muestra solo al iniciar sesión (una vez por sesión del navegador)
   const [dashboardAbierto, setDashboardAbierto] = useState(() => sessionStorage.getItem(KEY_DASHBOARD_VISTO) !== "1");
   const programada = useProgramacion();
+  // El aviso de "pedidos sin atender" se puede ocultar; vuelve a salir cuando la operación recibe otro plan
+  const [avisoCerradoEn, setAvisoCerradoEn] = useState(() => { try { return Number(sessionStorage.getItem(KEY_AVISO_CERRADO)) || null; } catch { return null; } });
+  const cerrarAviso = () => {
+    setAvisoCerradoEn(escenario.recibidoEn);
+    try { sessionStorage.setItem(KEY_AVISO_CERRADO, String(escenario.recibidoEn ?? "")); } catch { /* sin almacenamiento: solo en esta vista */ }
+  };
   const ahoraReal = useCallback(() => Date.now(), []);
   const nowMs = useClock(ahoraReal, true, 1000);
 
@@ -128,8 +136,11 @@ export default function Operacion() {
   const overlays = (
     <>
       {replanificando && <div className="scenario-banner">Replanificando la operación...</div>}
-      {!replanificando && escenario.noAtendidos.length > 0 && (
-        <div className="scenario-banner scenario-banner--warn">⚠ {escenario.noAtendidos.length} {escenario.noAtendidos.length === 1 ? "pedido" : "pedidos"} sin atender</div>
+      {!replanificando && escenario.noAtendidos.length > 0 && avisoCerradoEn !== escenario.recibidoEn && (
+        <div className="scenario-banner scenario-banner--warn scenario-banner--cerrable" role="status">
+          <span>⚠ {escenario.noAtendidos.length} {escenario.noAtendidos.length === 1 ? "pedido" : "pedidos"} sin atender</span>
+          <button type="button" className="scenario-banner__cerrar" aria-label="Ocultar aviso" title="Ocultar hasta el próximo plan" onClick={cerrarAviso}>×</button>
+        </div>
       )}
     </>
   );

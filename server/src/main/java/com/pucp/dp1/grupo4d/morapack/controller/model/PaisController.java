@@ -6,6 +6,9 @@
 
 package com.pucp.dp1.grupo4d.morapack.controller.model;
 
+import com.pucp.dp1.grupo4d.morapack.service.ProcesosService;
+import com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse;
+import com.pucp.dp1.grupo4d.morapack.model.dto.request.UserCodeRequest;
 import com.pucp.dp1.grupo4d.morapack.model.dto.PaisDTO;
 import com.pucp.dp1.grupo4d.morapack.model.dto.request.*;
 import com.pucp.dp1.grupo4d.morapack.model.dto.response.ListResponse;
@@ -17,9 +20,11 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/paises")
 public class PaisController {
     private final PaisService paisService;
+    private final ProcesosService procesosService;
     private final com.pucp.dp1.grupo4d.morapack.service.model.AeropuertoService aeropuertoService;
 
-    public PaisController(PaisService paisService, com.pucp.dp1.grupo4d.morapack.service.model.AeropuertoService aeropuertoService) {
+    public PaisController(PaisService paisService, com.pucp.dp1.grupo4d.morapack.service.model.AeropuertoService aeropuertoService, ProcesosService procesosService) {
+        this.procesosService = procesosService;
         this.paisService = paisService;
         this.aeropuertoService = aeropuertoService;
     }
@@ -54,11 +59,19 @@ public class PaisController {
         return ResponseEntity.ok(paisService.nombresDeContinentes());
     }
 
-    // Solo ADMINISTRADOR (ver SecurityConfig). codigo = nombre del país
+    // Solo ADMINISTRADOR (ver SecurityConfig). 'codigo' = nombre del país
     @PostMapping("/deshabilitar")
-    public ResponseEntity<com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse> deshabilitar(@RequestBody com.pucp.dp1.grupo4d.morapack.model.dto.request.UserCodeRequest request) {
-        var pais = paisService.findByNombre(request.getCodigo() == null ? "" : request.getCodigo().trim())
-                .orElseThrow(() -> new com.pucp.dp1.grupo4d.morapack.model.exception.G4DException(String.format("El país ('%s') no existe.", request.getCodigo())));
-        return ResponseEntity.ok(paisService.deshabilitar(pais.getNombre(), aeropuertoService.contarHabilitadosDePais(pais.getId())));
+    public ResponseEntity<GenericResponse> desactivar(@RequestBody UserCodeRequest request) {
+        return ResponseEntity.ok(procesosService.desactivarPais(request.getCodigo()));
+    }
+
+    @PostMapping("/reactivar")
+    public ResponseEntity<GenericResponse> reactivar(@RequestBody UserCodeRequest request) {
+        return ResponseEntity.ok(procesosService.reactivarPais(request.getCodigo()));
+    }
+
+    @PostMapping("/eliminar")
+    public ResponseEntity<GenericResponse> eliminar(@RequestBody UserCodeRequest request) {
+        return ResponseEntity.ok(procesosService.eliminarPais(request.getCodigo()));
     }
 }

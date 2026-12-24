@@ -5,6 +5,7 @@ import { AirportInfoPanel, FlightInfoPanel, OrderInfoPanel, RouteInfoPanel } fro
 import { lotesEnAeropuerto, rutaDePedido } from "./rutaPedido";
 import TarjetaPedido from "../components/TarjetaPedido/TarjetaPedido";
 import { Interruptor, Segmentado } from "../components/Gestion/Gestion";
+import { nivelDe } from "./alertas";
 import "./barraHerramientas.scss";
 
 const vacio = (texto) => <div style={{ padding: "20px", textAlign: "center", color: "var(--tinta-3)" }}>{texto}</div>;
@@ -87,7 +88,7 @@ export default function ScenarioSidebar({
     </label>
   );
   const ocupacionPct = (ap) => (ap.esSede ? null : Math.min(100, Math.round(((ap.stockActual ?? 0) / Math.max(1, ap.capacidad ?? 1)) * 100)));
-  const nivel = (pct) => (pct == null ? "sede" : pct >= 90 ? "alto" : pct >= 60 ? "medio" : "bajo");
+  const nivel = (pct, tipo = "almacen") => (pct == null ? "sede" : { verde: "bajo", amarillo: "medio", rojo: "alto" }[nivelDe(tipo, pct)]);
 
   return (
     <aside className={`sidebar tb ${collapsed ? "collapsed" : ""}`} aria-label="Barra de herramientas">
@@ -149,7 +150,7 @@ export default function ScenarioSidebar({
                               </dl>
                               <div className="tb-medidor">
                                 <div className="tb-medidor__fila"><span>{activo ? "Recorrido" : "Carga"}</span><strong>{activo ? `${Math.round((flight.progress || 0) * 100)}%` : `${flight.capacity} / ${flight.planeCapacity}`}</strong></div>
-                                <div className={`tb-medidor__barra${activo ? "" : ` tb-medidor__barra--${nivel(carga)}`}`}><span style={{ transform: `scaleX(${activo ? (flight.progress || 0) : carga / 100})` }} /></div>
+                                <div className={`tb-medidor__barra${activo ? "" : ` tb-medidor__barra--${nivel(carga, "vuelo")}`}`}><span style={{ transform: `scaleX(${activo ? (flight.progress || 0) : carga / 100})` }} /></div>
                                 {activo && <div className="tb-medidor__nota">Carga {flight.capacity} / {flight.planeCapacity}</div>}
                               </div>
                             </button>
@@ -184,7 +185,7 @@ export default function ScenarioSidebar({
                           <div className="tb-tarjeta tb-tarjeta--fallo">
                             <div className="tb-tarjeta__cab"><strong>Pedido {p.codigo}</strong><code>{p.codDestino}</code></div>
                             <dl className="tb-tarjeta__dos">
-                              <div><dt>Motivo</dt><dd>{p.motivo === "EVENTO" ? "Evento en un vuelo" : "Sin ruta a tiempo"}</dd></div>
+                              <div><dt>Motivo</dt><dd>{p.motivo === "EVENTO" ? "Evento" : "Colapso"}</dd></div>
                               <div><dt>Cantidad</dt><dd>{p.cantidadSolicitada} u.</dd></div>
                             </dl>
                           </div>
@@ -226,7 +227,7 @@ export default function ScenarioSidebar({
                           <button type="button" className="tb-tarjeta" onClick={() => onAirportClick(ap)}>
                             <div className="tb-tarjeta__cab">
                               <strong>{ap.city}</strong>
-                              <span className={`tb-etiqueta${ap.esSede ? " tb-etiqueta--sede" : ""}`}>{ap.esSede ? "Sede" : "Destino"}</span>
+                              <span className={`tb-etiqueta${ap.esSede ? " tb-etiqueta--sede" : ""}`}>{ap.abierto === false ? "Cerrado" : ap.esSede ? "Sede" : "Destino"}</span>
                             </div>
                             <span className="tb-tarjeta__sub">{ap.code}{ap.country ? ` · ${ap.country}` : ""}</span>
                             <div className="tb-medidor">

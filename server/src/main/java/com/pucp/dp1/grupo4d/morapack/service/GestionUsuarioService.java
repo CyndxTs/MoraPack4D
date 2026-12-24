@@ -37,11 +37,13 @@ public class GestionUsuarioService {
     private final PaisService paisService;
     private final SesionService sesionService;
     private final UsuarioMapper usuarioMapper;
+    private final ProcesosService procesosService;
     private final com.pucp.dp1.grupo4d.morapack.service.model.PedidoService pedidoService;
     private final org.springframework.beans.factory.ObjectProvider<G4DService> g4dService;
 
-    public GestionUsuarioService(UsuarioService usuarioService, PaisService paisService, SesionService sesionService, UsuarioMapper usuarioMapper,
+    public GestionUsuarioService(ProcesosService procesosService, UsuarioService usuarioService, PaisService paisService, SesionService sesionService, UsuarioMapper usuarioMapper,
                                  com.pucp.dp1.grupo4d.morapack.service.model.PedidoService pedidoService, org.springframework.beans.factory.ObjectProvider<G4DService> g4dService) {
+        this.procesosService = procesosService;
         this.usuarioService = usuarioService;
         this.paisService = paisService;
         this.sesionService = sesionService;
@@ -77,6 +79,10 @@ public class GestionUsuarioService {
         if (yo.id().equals(usuario.getId())) throw new G4DException(String.format("No puedes %s tu propia cuenta.", accion));
     }
 
+    private static void noSobreDemo(UsuarioEntity usuario) {
+        if (Boolean.TRUE.equals(usuario.getEsDemo())) throw new G4DException("Las cuentas demo no se modifican: se activan o desactivan con \"Activar demo\" en Parámetros.");
+    }
+
     private static TipoUsuario rol(String valor) {
         TipoUsuario rol = G4DUtility.Convertor.toAdmissible(valor, TipoUsuario.class);
         if (rol == null) throw new G4DException("Selecciona un rol válido.");
@@ -98,6 +104,8 @@ public class GestionUsuarioService {
     public AuthenticationResponse cambiarRol(RoleChangeRequest request) {
         UsuarioEntity usuario = this.buscar(request.getCodigo());
         noSobreSiMismo(usuario, "cambiar el rol de");
+        noSobreDemo(usuario);
+        if (Boolean.TRUE.equals(usuario.getEnBaja()) || usuario.getEstado() == EstadoUsuario.DISABLED) throw new G4DException("La cuenta está en baja: reactívala antes de cambiar su rol.");
         validarSinTareas(usuario, "cambiar el rol de");
         if (rol(request.getRol()) != usuario.getRol()) validarSinPedidosEnCurso(usuario, "cambiar el rol de");
         String anterior = usuario.getCodigo();
@@ -105,24 +113,23 @@ public class GestionUsuarioService {
         return new AuthenticationResponse(true, String.format("Rol actualizado: '%s' ahora es '%s' (%s).", anterior, actualizado.getCodigo(), actualizado.getRol()), usuarioMapper.toDTO(actualizado));
     }
 
-    // DISABLED cierra todas sus sesiones; cualquier otro valor la habilita (OFFLINE)
-    @Transactional
+    // DISABLED solicita la baja: la cuenta termina lo que tiene en curso y el proceso de bajas la deshabilita y cierra sus
+    // sesiones. Cualquier otro valor la reactiva (o deshace la baja en proceso).
     public AuthenticationResponse cambiarEstado(UserStateRequest request) {
         UsuarioEntity usuario = this.buscar(request.getCodigo());
+        noSobreDemo(usuario);
         boolean deshabilitar = EstadoUsuario.DISABLED.toString().equalsIgnoreCase(String.valueOf(request.getEstado()).trim());
         if (deshabilitar) {
             noSobreSiMismo(usuario, "deshabilitar");
-            validarSinTareas(usuario, "deshabilitar");
-            validarSinPedidosEnCurso(usuario, "deshabilitar");
-            usuario.setEstado(EstadoUsuario.DISABLED);
-            usuarioService.save(usuario);
-            sesionService.revocarTodas(usuario, null);
-            return new AuthenticationResponse(true, String.format("Usuario '%s' deshabilitado.", usuario.getCodigo()), usuarioMapper.toDTO(usuario));
+            if (usuario.getEstado() == EstadoUsuario.DISABLED || Boolean.TRUE.equals(usuario.getEnBaja())) throw new G4DException(String.format("El usuario '%s' ya está en baja.", usuario.getCodigo()));
+            if (usuario.getRol() == TipoUsuario.ADMINISTRADOR && !usuarioService.hayOtroAdministrador(usuario.getId())) throw new G4DException("Debe quedar al menos un administrador.");
+            procesosService.darDeBaja(usuario);
+            return new AuthenticationResponse(true, String.format("El usuario '%s' se deshabilitará cuando termine lo que tiene en curso.", usuario.getCodigo()), usuarioMapper.toDTO(usuario));
         }
-        if (usuario.getEstado() == EstadoUsuario.DISABLED) {
-            usuario.setEstado(EstadoUsuario.OFFLINE);
-            usuarioService.save(usuario);
-        }
+        if (usuario.getFechaHoraEliminacion() != null) throw new G4DException("El cliente pidió eliminar su cuenta: solo él puede reactivarla.");
+        usuario.setEnBaja(false);
+        if (usuario.getEstado() == EstadoUsuario.DISABLED) usuario.setEstado(EstadoUsuario.OFFLINE);
+        usuarioService.save(usuario);
         return new AuthenticationResponse(true, String.format("Usuario '%s' habilitado.", usuario.getCodigo()), usuarioMapper.toDTO(usuario));
     }
 }

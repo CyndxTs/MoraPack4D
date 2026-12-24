@@ -51,6 +51,10 @@ public class AeropuertoEntity {
     @Column(name = "es_sede", nullable = false)
     private Boolean esSede = false;
 
+    // Estado vigente en el espacio REAL: solo lo cambia un evento de aeropuerto ya aplicado
+    @Column(name = "abierto", nullable = false)
+    private Boolean abierto = true;
+
     @ManyToOne
     @JoinColumn(name = "id_pais", nullable = false)
     private PaisEntity pais;
@@ -130,4 +134,6 @@ public class AeropuertoEntity {
     public void setPlanesComoDestino(List<PlanEntity> planesComoDestino) { this.planesComoDestino = planesComoDestino; }
     public Boolean getHabilitado() { return habilitado; }
     public void setHabilitado(Boolean habilitado) { this.habilitado = habilitado; }
+    public Boolean getAbierto() { return abierto; }
+    public void setAbierto(Boolean abierto) { this.abierto = abierto; }
 }

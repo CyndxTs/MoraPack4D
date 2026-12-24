@@ -6,6 +6,7 @@
 
 package com.pucp.dp1.grupo4d.morapack.controller;
 
+import com.pucp.dp1.grupo4d.morapack.service.SimulacionClienteService;
 import com.pucp.dp1.grupo4d.morapack.model.dto.payload.SolutionPayload;
 import com.pucp.dp1.grupo4d.morapack.model.dto.request.CancelationRequest;
 import com.pucp.dp1.grupo4d.morapack.model.dto.request.ClientOrderRequest;
@@ -23,9 +24,11 @@ import java.util.Map;
 @RequestMapping("/api/cliente")
 public class ClientePortalController {
     private final ClientePortalService clientePortalService;
+    private final SimulacionClienteService simulacionClienteService;
 
-    public ClientePortalController(ClientePortalService clientePortalService) {
+    public ClientePortalController(ClientePortalService clientePortalService, SimulacionClienteService simulacionClienteService) {
         this.clientePortalService = clientePortalService;
+        this.simulacionClienteService = simulacionClienteService;
     }
 
     private String codigoSesion() {
@@ -60,5 +63,21 @@ public class ClientePortalController {
     @PostMapping("/pedidos/cancelar")
     public ResponseEntity<GenericResponse> cancelar(@RequestBody CancelationRequest request) {
         return ResponseEntity.ok(clientePortalService.cancelar(codigoSesion(), request.getCodigo()));
+    }
+
+    // ---------- "Simular entrega": planifica sus pedidos en curso en RAM; el front maneja la velocidad ----------
+    @PostMapping("/simulacion/iniciar")
+    public ResponseEntity<Map<String, Object>> iniciarSimulacion() {
+        return ResponseEntity.ok(simulacionClienteService.iniciar(SesionActual.requerir()));
+    }
+
+    @PostMapping("/simulacion/estado")
+    public ResponseEntity<Map<String, Object>> estadoDeSimulacion(@RequestParam(defaultValue = "false") boolean resumen) {
+        return ResponseEntity.ok(simulacionClienteService.estado(SesionActual.requerir(), resumen));
+    }
+
+    @PostMapping("/simulacion/detener")
+    public ResponseEntity<Map<String, Object>> detenerSimulacion() {
+        return ResponseEntity.ok(simulacionClienteService.detener(SesionActual.requerir()));
     }
 }

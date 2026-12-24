@@ -33,7 +33,8 @@ public interface UsuarioRepository extends JpaRepository<UsuarioEntity, Integer>
         SELECT u.*
         FROM USUARIO u
         INNER JOIN PAIS p ON p.id = u.id_pais
-        WHERE u.estado <> 'DISABLED'
+        WHERE u.eliminado = 0
+          AND (:soloDemo IS NULL OR (u.es_demo = :soloDemo AND u.estado <> 'DISABLED' AND u.en_baja = 0))
           AND (:rol IS NULL OR u.rol = :rol)
           AND (:codigo IS NULL OR u.codigo LIKE CONCAT(:codigo, '%'))
           AND (:nombres IS NULL OR LOWER(u.nombres) LIKE LOWER(CONCAT('%', :nombres, '%')))
@@ -46,7 +47,8 @@ public interface UsuarioRepository extends JpaRepository<UsuarioEntity, Integer>
         SELECT COUNT(*)
         FROM USUARIO u
         INNER JOIN PAIS p ON p.id = u.id_pais
-        WHERE u.estado <> 'DISABLED'
+        WHERE u.eliminado = 0
+          AND (:soloDemo IS NULL OR (u.es_demo = :soloDemo AND u.estado <> 'DISABLED' AND u.en_baja = 0))
           AND (:rol IS NULL OR u.rol = :rol)
           AND (:codigo IS NULL OR u.codigo LIKE CONCAT(:codigo, '%'))
           AND (:nombres IS NULL OR LOWER(u.nombres) LIKE LOWER(CONCAT('%', :nombres, '%')))
@@ -58,6 +60,7 @@ public interface UsuarioRepository extends JpaRepository<UsuarioEntity, Integer>
         nativeQuery = true
     )
     Page<UsuarioEntity> findAllByAttributes(
+        @Param("soloDemo") Boolean soloDemo,
         @Param("rol") String rol,
         @Param("codigo") String codigo,
         @Param("nombres") String nombres,
@@ -79,13 +82,16 @@ public interface UsuarioRepository extends JpaRepository<UsuarioEntity, Integer>
         JOIN PEDIDO p ON p.id_cliente = c.id
         JOIN AEROPUERTO a ON a.id = p.id_aeropuerto_destino
         WHERE p.fh_generacion BETWEEN :fechaHoraInicio AND :fechaHoraFin
+          AND p.espacio = :espacio
           AND p.tipo_escenario = :tipoEscenario
           AND p.estado = 'ACTIVO'
-          AND a.codigo NOT IN (:codOrigenes)
+          AND (p.tipo_escenario = 'OPERACION' OR a.codigo NOT IN (:codOrigenes))
+          AND NOT (p.fue_atendido = 1 AND p.fh_expiracion = p.fh_generacion)
         """,
         nativeQuery = true
     )
     List<UsuarioEntity> findAllClientesInRangeByScenario(
+            @Param("espacio") String espacio,
         @Param("fechaHoraInicio") LocalDateTime fechaHoraInicio,
         @Param("fechaHoraFin") LocalDateTime fechaHoraFin,
         @Param("tipoEscenario") String tipoEscenario,
@@ -98,4 +104,11 @@ public interface UsuarioRepository extends JpaRepository<UsuarioEntity, Integer>
 
     @Query(value = "SELECT COUNT(*) FROM PEDIDO p WHERE p.id_cliente = :idUsuario", nativeQuery = true)
     long countPedidos(@Param("idUsuario") Integer idUsuario);
+
+    Optional<UsuarioEntity> findFirstByEsDemoTrueAndRol(com.pucp.dp1.grupo4d.morapack.model.enumeration.TipoUsuario rol);
+
+    List<UsuarioEntity> findAllByEnBajaTrueAndEliminadoFalse();
+
+    @Query(value = "SELECT COUNT(*) FROM USUARIO u WHERE u.rol = 'ADMINISTRADOR' AND u.estado <> 'DISABLED' AND u.en_baja = 0 AND u.es_demo = 0 AND u.id <> :idUsuario", nativeQuery = true)
+    long countOtrosAdministradores(@Param("idUsuario") Integer idUsuario);
 }

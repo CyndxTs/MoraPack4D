@@ -6,6 +6,7 @@
 
 package com.pucp.dp1.grupo4d.morapack.model.entity;
 
+import com.pucp.dp1.grupo4d.morapack.util.Espacio;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.pucp.dp1.grupo4d.morapack.model.enumeration.EstadoPedido;
 import com.pucp.dp1.grupo4d.morapack.model.enumeration.TipoEscenario;
@@ -16,7 +17,7 @@ import java.util.List;
 import java.util.Objects;
 
 @Entity
-@Table(name = "PEDIDO", uniqueConstraints = {@UniqueConstraint(name = "UK_PEDIDO_CODIGO_TIPO_ESCENARIO", columnNames = {"codigo", "tipo_escenario"})})
+@Table(name = "PEDIDO", uniqueConstraints = {@UniqueConstraint(name = "UK_PEDIDO_CODIGO_ESCENARIO_ESPACIO", columnNames = {"codigo", "tipo_escenario", "espacio"})})
 @JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 public class PedidoEntity {
     @Id
@@ -48,6 +49,21 @@ public class PedidoEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "tipo_escenario", nullable = false)
     private TipoEscenario tipoEscenario = TipoEscenario.SIMULACION;
+
+    @Column(name = "espacio", nullable = false, length = 20)
+    private String espacio = Espacio.REAL;
+
+    @Column(name = "cancelacion_solicitada", nullable = false)
+    private Boolean cancelacionSolicitada = false;
+
+    @Column(name = "fh_cancelacion")
+    private LocalDateTime fechaHoraCancelacion;
+
+    @Column(name = "fh_salida")
+    private LocalDateTime fechaHoraSalida;
+
+    @Column(name = "fh_llegada")
+    private LocalDateTime fechaHoraLlegada;
 
     // Solo SIMULACION: el cliente no existe en BD, se genera en RAM a partir de este código
     @Column(name = "cod_cliente_simulado", length = 20)
@@ -112,4 +128,14 @@ public class PedidoEntity {
     public void setDestino(AeropuertoEntity destino) { this.destino = destino; }
     public List<SegmentacionEntity> getSegmentaciones() { return segmentaciones; }
     public void setSegmentaciones(List<SegmentacionEntity> segmentaciones) { this.segmentaciones = segmentaciones; }
+    public String getEspacio() { return espacio; }
+    public void setEspacio(String espacio) { this.espacio = espacio; }
+    public Boolean getCancelacionSolicitada() { return cancelacionSolicitada; }
+    public void setCancelacionSolicitada(Boolean cancelacionSolicitada) { this.cancelacionSolicitada = cancelacionSolicitada; }
+    public LocalDateTime getFechaHoraCancelacion() { return fechaHoraCancelacion; }
+    public void setFechaHoraCancelacion(LocalDateTime fechaHoraCancelacion) { this.fechaHoraCancelacion = fechaHoraCancelacion; }
+    public LocalDateTime getFechaHoraSalida() { return fechaHoraSalida; }
+    public void setFechaHoraSalida(LocalDateTime fechaHoraSalida) { this.fechaHoraSalida = fechaHoraSalida; }
+    public LocalDateTime getFechaHoraLlegada() { return fechaHoraLlegada; }
+    public void setFechaHoraLlegada(LocalDateTime fechaHoraLlegada) { this.fechaHoraLlegada = fechaHoraLlegada; }
 }

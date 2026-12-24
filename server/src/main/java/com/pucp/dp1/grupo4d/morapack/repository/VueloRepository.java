@@ -31,13 +31,16 @@ public interface VueloRepository extends JpaRepository<VueloEntity, Long> {
         JOIN PEDIDO p ON p.id = s.id_pedido
         JOIN AEROPUERTO a ON a.id = p.id_aeropuerto_destino
         WHERE p.fh_generacion BETWEEN :fechaHoraInicio AND :fechaHoraFin
+          AND p.espacio = :espacio
           AND p.tipo_escenario = :tipoEscenario
           AND p.estado = 'ACTIVO'
-          AND a.codigo NOT IN (:codOrigenes)
+          AND (p.tipo_escenario = 'OPERACION' OR a.codigo NOT IN (:codOrigenes))
+          AND NOT (p.fue_atendido = 1 AND p.fh_expiracion = p.fh_generacion)
         """,
         nativeQuery = true
     )
     List<VueloEntity> findAllInRangeByScenario(
+            @Param("espacio") String espacio,
             @Param("fechaHoraInicio") LocalDateTime fechaHoraInicio,
             @Param("fechaHoraFin") LocalDateTime fechaHoraFin,
             @Param("tipoEscenario") String tipoEscenario,

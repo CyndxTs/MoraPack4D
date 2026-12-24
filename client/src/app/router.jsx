@@ -1,5 +1,5 @@
 import React, { lazy, Suspense } from "react";
-import { createBrowserRouter } from "react-router-dom";
+import { createBrowserRouter, Navigate } from "react-router-dom";
 import RequireRole from "../auth/RequireRole";
 import { ROLES } from "../auth/session";
 import RootLayout from "../layouts/RootLayout";
@@ -15,7 +15,6 @@ const Operacion = lazy(() => import("../pages/trabajador/Operacion/Operacion"));
 const Simulacion = lazy(() => import("../pages/trabajador/Simulacion/Simulacion"));
 const Pedidos = lazy(() => import("../pages/trabajador/Pedidos/Pedidos"));
 const Planes = lazy(() => import("../pages/trabajador/Planes/Planes"));
-const Eventos = lazy(() => import("../pages/trabajador/Planes/Eventos"));
 const MisEnvios = lazy(() => import("../pages/cliente/MisEnvios"));
 const NuevoPedido = lazy(() => import("../pages/cliente/NuevoPedido"));
 const AdminParametros = lazy(() => import("../pages/admin/Parametros"));
@@ -54,7 +53,9 @@ const router = createBrowserRouter([
           { path: "simulacion/:idTransaccion", element: diferida(Simulacion) },
           { path: "pedidos", element: diferida(Pedidos) },
           { path: "planes", element: diferida(Planes) },
-          { path: "eventos", element: diferida(Eventos) },
+          // Rutas anteriores: los eventos de vuelo viven en "Planes"
+          { path: "vuelos", element: <Navigate to="/trabajador/planes" replace /> },
+          { path: "eventos", element: <Navigate to="/trabajador/planes" replace /> },
           cuenta,
         ],
       },

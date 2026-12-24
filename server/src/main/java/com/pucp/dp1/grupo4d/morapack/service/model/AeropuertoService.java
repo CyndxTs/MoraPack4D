@@ -63,19 +63,6 @@ public class AeropuertoService {
         return aeropuertoRepository.setOriginFlagsByList(codOrigenes);
     }
 
-    // Reemplaza el conjunto de sedes (origen de los envíos). Debe quedar al menos una.
-    @Transactional
-    public GenericResponse actualizarSedes(List<String> codigos) {
-        List<String> limpios = (codigos == null) ? List.of() : codigos.stream().filter(c -> c != null && !c.isBlank()).map(c -> c.trim().toUpperCase()).distinct().toList();
-        if (limpios.isEmpty()) throw new G4DException("Debe haber al menos una sede.");
-        for (String codigo : limpios) {
-            if (!this.existsByCodigo(codigo)) throw new G4DException(String.format("El aeropuerto ('%s') no existe.", codigo));
-        }
-        this.unsetAllOriginFlags();
-        this.setOriginFlagsByList(limpios);
-        return new GenericResponse(true, String.format("Sedes actualizadas: %s.", String.join(", ", limpios)));
-    }
-
     public static final int MIN_CAPACIDAD = 100, MAX_CAPACIDAD = 999;
 
     private static void validarCapacidad(Integer capacidad, Integer linea) {
@@ -92,7 +79,8 @@ public class AeropuertoService {
         String texto = G4DUtility.Convertor.toAdmissible(request.getTexto());
         String filtro = G4DUtility.Convertor.toAdmissible(request.getFiltro());
         Boolean esSede = "SEDE".equalsIgnoreCase(filtro) ? Boolean.TRUE : "DESTINO".equalsIgnoreCase(filtro) ? Boolean.FALSE : null;
-        org.springframework.data.domain.Page<AeropuertoEntity> resultado = aeropuertoRepository.buscar(texto, esSede, org.springframework.data.domain.PageRequest.of(pagina, tamanio));
+        Boolean abierto = "ABIERTO".equalsIgnoreCase(request.getEstado()) ? Boolean.TRUE : "CERRADO".equalsIgnoreCase(request.getEstado()) ? Boolean.FALSE : null;
+        org.springframework.data.domain.Page<AeropuertoEntity> resultado = aeropuertoRepository.buscar(texto, esSede, G4DUtility.Convertor.toAdmissible(request.getContinente()), abierto, org.springframework.data.domain.PageRequest.of(pagina, tamanio));
         List<DTO> dtos = new ArrayList<>();
         resultado.getContent().forEach(entity -> dtos.add(aeropuertoMapper.toDTO(entity)));
         ListResponse response = new ListResponse(true, "Aeropuertos encontrados", dtos);
@@ -104,42 +92,9 @@ public class AeropuertoService {
         return aeropuertoRepository.countByPaisIdAndHabilitadoTrue(idPais);
     }
 
-    // No se puede cambiar la sede ni deshabilitar un aeropuerto que la operación está usando en este momento
-    private void validarSinUsoEnOperacion(AeropuertoEntity aeropuerto, String accion) {
-        long uso = aeropuertoRepository.contarUsoEnOperacion(aeropuerto.getId(), java.time.LocalDateTime.now());
-        if (uso > 0) {
-            throw new G4DException(String.format("No se puede %s %s: la operación lo está usando ahora (vuelos en curso o paquetes en su almacén).", accion, aeropuerto.getCodigo()));
-        }
-    }
-
-    // Deshabilitar: desaparece de las vistas y de la planificación; su código queda libre
-    @Transactional
-    public GenericResponse deshabilitar(String codigo) {
+    public AeropuertoEntity requerir(String codigo) {
         String cod = (codigo == null) ? "" : codigo.trim().toUpperCase();
-        AeropuertoEntity aeropuerto = this.findByCodigo(cod).orElseThrow(() -> new G4DException(String.format("El aeropuerto ('%s') no existe.", cod)));
-        if (Boolean.TRUE.equals(aeropuerto.getEsSede()) && this.findAllByEsSede(true).size() <= 1) {
-            throw new G4DException("Es la única sede: marca otra sede antes de deshabilitarlo.");
-        }
-        validarSinUsoEnOperacion(aeropuerto, "deshabilitar");
-        aeropuerto.setHabilitado(false);
-        aeropuerto.setEsSede(false);
-        this.save(aeropuerto);
-        return new GenericResponse(true, String.format("Aeropuerto %s deshabilitado.", cod));
-    }
-
-    // Marca o desmarca un solo aeropuerto como sede (diff). Debe quedar al menos una sede.
-    @Transactional
-    public GenericResponse cambiarSede(String codigo, boolean esSede) {
-        String cod = codigo.trim().toUpperCase();
-        AeropuertoEntity aeropuerto = this.findByCodigo(cod).orElseThrow(() -> new G4DException(String.format("El aeropuerto ('%s') no existe.", cod)));
-        if (Boolean.valueOf(esSede).equals(aeropuerto.getEsSede())) {
-            return new GenericResponse(true, esSede ? String.format("%s ya era sede.", cod) : String.format("%s ya no era sede.", cod));
-        }
-        if (!esSede && this.findAllByEsSede(true).size() <= 1) throw new G4DException("Debe haber al menos una sede.");
-        validarSinUsoEnOperacion(aeropuerto, esSede ? "hacer sede a" : "quitar la sede de");
-        aeropuerto.setEsSede(esSede);
-        this.save(aeropuerto);
-        return new GenericResponse(true, esSede ? String.format("%s ahora es sede.", cod) : String.format("%s dejó de ser sede.", cod));
+        return this.findByCodigo(cod).orElseThrow(() -> new G4DException(String.format("El aeropuerto ('%s') no existe.", cod)));
     }
 
     public List<AeropuertoEntity> findAll() {

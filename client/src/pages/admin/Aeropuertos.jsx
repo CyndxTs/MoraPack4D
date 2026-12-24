@@ -1,19 +1,25 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { useImportaciones } from "../../importaciones/ImportacionesContext";
 import { useTareas } from "../../tareas/TareasContext";
 import {
-  BarraFiltros, Campo, Confirmacion, ConfirmarDeshabilitar, Etiqueta, IconoMas, Modal, ModoRegistro, OmitirErrores, PaginaGestion, Paginador, Selector, Tabla, ZonaArchivo,
+  BarraFiltros, Campo, Confirmacion, Etiqueta, IconoMas, Modal, ModoRegistro, OmitirErrores, PaginaGestion, Paginador, Segmentado, Selector, Tabla, ZonaArchivo, capaLimiteImportaciones,
 } from "../../components/Gestion/Gestion";
-import { buscarAeropuertosPagina, CATALOGO_AEROPUERTOS, cambiarSede as cambiarSedeApi, deshabilitarAeropuerto, invalidarCatalogo, usePaises } from "../../api/catalogos";
+import { buscarAeropuertosPagina, CATALOGO_AEROPUERTOS, eliminarAeropuerto, invalidarCatalogo, listarContinentes, usePaises } from "../../api/catalogos";
 import { registrarAeropuerto, TIPO_ARCHIVO } from "../../api/importacion";
 import { useNotify } from "../../notifications/NotificationContext";
 import { useTablaServidor } from "../../paginacion/useTablaServidor";
 import { invalidarPaginado } from "../../paginacion/usePaginado";
 import { conTarea } from "../../tareas/bus";
+import { useAuth } from "../../auth/AuthContext";
+import { esSoloLectura } from "../../auth/demo";
+import EventosAeropuerto from "../../eventosAeropuerto/EventosAeropuerto";
+import RegistrarEventoAeropuerto, { useAeropuertosActualizando } from "../../eventosAeropuerto/RegistrarEventoAeropuerto";
+import { TIPOS_AEROPUERTO } from "../../eventosAeropuerto/tipos";
 
 const husoTexto = (h) => (h == null ? "—" : `UTC${h >= 0 ? "+" : "−"}${Math.abs(h)}`);
-const VACIOS = { filtro: "" };
-const ETIQUETA_FILTRO = { SEDE: "Solo sedes", DESTINO: "Solo destinos" };
+const VACIOS = { filtro: "", estado: "", continente: "" };
+const TIPOS = [{ value: "", label: "Todos" }, { value: "SEDE", label: "Sedes" }, { value: "DESTINO", label: "Destinos" }];
+const ESTADOS = [{ value: "", label: "Todos" }, { value: "ABIERTO", label: "Abiertos" }, { value: "CERRADO", label: "Cerrados" }];
 export const MIN_CAPACIDAD = 100;
 export const MAX_CAPACIDAD = 999;
 
@@ -22,7 +28,11 @@ export default function Aeropuertos() {
   const { iniciar } = useImportaciones();
   const [borrador, setBorrador] = useState(VACIOS);
   const [panel, setPanel] = useState(false);
-  const [modal, setModal] = useState(null); // "registrar" | { sede, activar } | { deshabilitar }
+  const [modal, setModal] = useState(null); // "registrar" | { evento: { tipo, aeropuerto } } | { eliminar }
+  const { usuario } = useAuth();
+  // El administrador demo solo mira: ni aeropuertos ni sus eventos
+  const soloLectura = esSoloLectura(usuario);
+  const enviando = useAeropuertosActualizando();
 
   const tabla = useTablaServidor({
     recurso: "aeropuertos",
@@ -32,17 +42,14 @@ export default function Aeropuertos() {
     onError: (e) => notify("danger", e.message),
   });
   const aplicar = (f = borrador) => { tabla.setFiltros(f); setBorrador(f); setPanel(false); };
-  const activos = tabla.filtros.filtro ? [{ clave: "filtro", texto: ETIQUETA_FILTRO[tabla.filtros.filtro] }] : [];
+  const [continentes, setContinentes] = useState([]);
+  useEffect(() => { listarContinentes().then((r) => setContinentes(Array.isArray(r) ? r : [])).catch(() => {}); }, []);
+  const activos = [
+    tabla.filtros.filtro && { clave: "filtro", texto: TIPOS.find((t) => t.value === tabla.filtros.filtro).label },
+    tabla.filtros.estado && { clave: "estado", texto: ESTADOS.find((t) => t.value === tabla.filtros.estado).label },
+    tabla.filtros.continente && { clave: "continente", texto: tabla.filtros.continente },
+  ].filter(Boolean);
   const refrescar = () => { invalidarPaginado("aeropuertos"); invalidarCatalogo(CATALOGO_AEROPUERTOS); };
-
-  // Solo se envía el aeropuerto tocado: si otro administrador cambió otra sede mientras tanto, no se pisa.
-  // Corre como tarea del panel; el server rechaza si la operación lo está usando ahora.
-  const cambiarSede = () => {
-    const { sede, activar } = modal;
-    setModal(null);
-    conTarea({ titulo: activar ? `Haciendo sede a ${sede.codigo}` : `Quitando la sede de ${sede.codigo}`, despues: refrescar }, () => cambiarSedeApi(sede.codigo, activar))
-      .catch(() => {});
-  };
 
   const columnas = [
     { label: "Código", key: "codigo", render: (a) => <span className="codigo">{a.codigo}</span> },
@@ -54,34 +61,48 @@ export default function Aeropuertos() {
     { label: "Coordenadas", key: "coords", render: (a) => <span className="tenue">{a.latitud?.toFixed(3)}, {a.longitud?.toFixed(3)}</span> },
     { label: "Tipo", key: "esSede", render: (a) => (a.esSede ? <Etiqueta tono="info">Sede</Etiqueta> : <Etiqueta tono="neutro">Destino</Etiqueta>) },
     {
-      label: "", key: "acciones", alinear: "derecha",
-      render: (a) => (
-        <>
-          {a.esSede
-            ? <button type="button" className="accion-tabla" onClick={() => setModal({ sede: a, activar: false })}>Quitar sede</button>
-            : <button type="button" className="accion-tabla" onClick={() => setModal({ sede: a, activar: true })}>Hacer sede</button>}
-          <button type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ deshabilitar: a })}>Deshabilitar</button>
-        </>
-      ),
+      label: "Estado", key: "abierto",
+      render: (a) => <Etiqueta tono={a.abierto === false ? "neutro" : "ok"}>{a.abierto === false ? "Cerrado" : "Abierto"}</Etiqueta>,
     },
+    ...(soloLectura ? [] : [{
+      label: "", key: "acciones", alinear: "derecha",
+      // Nada cambia al instante: cada botón registra un evento de aeropuerto. Mientras se envía o espera a aplicarse, ese
+      // mismo botón queda en su sitio como "En cambio", sin acción (se deshace en la tabla Eventos).
+      render: (a) => {
+        const pendiente = enviando.get(a.codigo) ?? a.eventoPendiente;
+        const programado = !enviando.has(a.codigo) && a.estadoPendiente === "PROGRAMADO";
+        const boton = (tipo, texto, peligro) => {
+          const suyo = pendiente === tipo;
+          return (
+            <button type="button" className={`accion-tabla accion-tabla--fija${suyo ? " accion-tabla--en-cambio" : peligro ? " accion-tabla--peligro" : ""}`} disabled={!!pendiente}
+              title={suyo ? `${TIPOS_AEROPUERTO[tipo]?.texto} ${programado ? "programado" : "en proceso"}. Puedes deshacerlo en Eventos.` : undefined}
+              onClick={() => setModal({ evento: { tipo, aeropuerto: a } })}>{suyo ? (programado ? "Programado" : "En cambio") : texto}</button>
+          );
+        };
+        if (a.abierto === false) return <>{boton("REAPERTURA", "Reabrir")}<button type="button" className="accion-tabla accion-tabla--fija accion-tabla--peligro" disabled={!!pendiente} onClick={() => setModal({ eliminar: a })}>Eliminar</button></>;
+        return a.esSede ? boton("RETIRO_SEDE", "Quitar sede") : <>{boton("DESIGNACION_SEDE", "Hacer sede")}{boton("CIERRE", "Cerrar", true)}</>;
+      },
+    }]),
   ];
 
   return (
     <PaginaGestion
       titulo="Aeropuertos"
-      descripcion="Las sedes son el origen de todos los envíos. Cambiarlas afecta a la próxima planificación de la operación."
-      acciones={<button type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar aeropuertos</button>}
+      descripcion="Las sedes son el origen de todos los envíos. Cerrar un aeropuerto o cambiar una sede respeta los envíos ya aceptados."
+      acciones={soloLectura ? null : <button type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar aeropuertos</button>}
     >
       <BarraFiltros
         onRecargar={tabla.recargar} recargando={tabla.recargando}
         busqueda={tabla.texto} onBusqueda={tabla.cambiarTexto} onBuscar={tabla.aplicarTexto} onLimpiarBusqueda={tabla.limpiarTexto}
         placeholder="Buscar código, ciudad, país o continente"
         abierto={panel} onAlternar={() => { setBorrador(tabla.filtros); setPanel((v) => !v); }}
-        activos={activos} onQuitar={() => aplicar(VACIOS)} onLimpiar={() => aplicar(VACIOS)} onAplicar={() => aplicar()}
+        activos={activos} onQuitar={(k) => aplicar({ ...tabla.filtros, [k]: "" })} onLimpiar={() => aplicar(VACIOS)} onAplicar={() => aplicar()}
       >
-        <Campo label="Tipo">
-          <select value={borrador.filtro} onChange={(e) => setBorrador({ filtro: e.target.value })}>
-            <option value="">Sedes y destinos</option><option value="SEDE">Solo sedes</option><option value="DESTINO">Solo destinos</option>
+        <Campo label="Tipo" ancho="seg"><Segmentado nombre="Tipo" opciones={TIPOS} value={borrador.filtro} onChange={(v) => setBorrador({ ...borrador, filtro: v })} /></Campo>
+        <Campo label="Estado" ancho="seg"><Segmentado nombre="Estado" opciones={ESTADOS} value={borrador.estado} onChange={(v) => setBorrador({ ...borrador, estado: v })} /></Campo>
+        <Campo label="Continente">
+          <select value={borrador.continente} onChange={(e) => setBorrador({ ...borrador, continente: e.target.value })}>
+            <option value="">Todos</option>{continentes.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </Campo>
       </BarraFiltros>
@@ -98,33 +119,15 @@ export default function Aeropuertos() {
           }}
         />
       )}
-      {modal?.sede && (
-        <Confirmacion
-          titulo={modal.activar ? `Hacer sede a ${modal.sede.ciudad}` : `Quitar la sede de ${modal.sede.ciudad}`}
-          mensaje={modal.activar
-            ? `${modal.sede.codigo} pasará a despachar envíos desde la próxima planificación. No se permite si la operación lo está usando ahora.`
-            : `${modal.sede.codigo} dejará de despachar envíos desde la próxima planificación. Debe quedar al menos una sede y no se permite si la operación lo está usando ahora.`}
-          accion={modal.activar ? "Hacer sede" : "Quitar sede"}
-          peligro={!modal.activar}
+      {modal?.evento && <RegistrarEventoAeropuerto fijo={modal.evento} soloOperacion onCerrar={() => setModal(null)} />}
+      {modal?.eliminar && (
+        <Confirmacion titulo={`Eliminar ${modal.eliminar.codigo}`} accion="Eliminar aeropuerto" peligro
+          mensaje={`${modal.eliminar.codigo} · ${modal.eliminar.ciudad} sale de la lista, su código queda libre y no se puede deshacer. Antes debes eliminar sus planes de vuelo. Sus datos se borran cuando ningún pedido o vuelo lo mencione.`}
           onCerrar={() => setModal(null)}
-          onConfirmar={cambiarSede}
-        />
+          onConfirmar={() => { const a = modal.eliminar; setModal(null); conTarea({ titulo: `Eliminando ${a.codigo}`, despues: refrescar }, () => eliminarAeropuerto(a.codigo)).catch(() => {}); }} />
       )}
-      {modal?.deshabilitar && (
-        <ConfirmarDeshabilitar
-          titulo={`Deshabilitar ${modal.deshabilitar.codigo}`}
-          descripcion="El aeropuerto deja de aparecer y ya no se usará en nuevas planificaciones. No se permite si la operación lo está usando ahora ni si es la única sede. No se puede deshacer; su código queda libre."
-          cambios={[
-            { campo: "Aeropuerto", antes: `${modal.deshabilitar.codigo} · ${modal.deshabilitar.ciudad}`, despues: "Deshabilitado" },
-            ...(modal.deshabilitar.esSede ? [{ campo: "Tipo", antes: "Sede", despues: "—" }] : []),
-          ]}
-          onCerrar={() => setModal(null)}
-          onConfirmar={() => {
-            const a = modal.deshabilitar;
-            setModal(null);
-            conTarea({ titulo: `Deshabilitando ${a.codigo}`, despues: refrescar }, () => deshabilitarAeropuerto(a.codigo)).catch(() => {});
-          }} />
-      )}
+
+      <EventosAeropuerto soloLectura={soloLectura} />
     </PaginaGestion>
   );
 }
@@ -133,7 +136,7 @@ function RegistrarAeropuertos({ onCerrar, onListo, onImportar }) {
   const notify = useNotify();
   const [modo, setModo] = useState("manual");
   const { datos: paises } = usePaises();
-  const { cupoImportaciones } = useTareas();
+  const { cupoImportaciones, maxImportaciones } = useTareas();
   const [omitirErrores, setOmitirErrores] = useState(false);
   const [f, setF] = useState({ codigo: "", ciudad: "", pais: null, alias: "", capacidad: "", latitud: "", longitud: "" });
   const [archivos, setArchivos] = useState([]);
@@ -141,7 +144,7 @@ function RegistrarAeropuertos({ onCerrar, onListo, onImportar }) {
   const [error, setError] = useState(null);
   const set = (k) => (e) => setF({ ...f, [k]: e?.target ? e.target.value : e });
 
-  const opcionesPaises = useMemo(() => [...paises].sort((a, b) => a.nombre.localeCompare(b.nombre, "es")).map((p) => ({ value: p.nombre, label: p.nombre, detalle: `${p.continente} · ${husoTexto(p.husoHorario)}` })), [paises]);
+  const opcionesPaises = useMemo(() => paises.filter((p) => !p.estado || p.estado === "ACTIVO").sort((a, b) => a.nombre.localeCompare(b.nombre, "es")).map((p) => ({ value: p.nombre, label: p.nombre, detalle: `${p.continente} · ${husoTexto(p.husoHorario)}` })), [paises]);
 
   const registrar = async () => {
     const codigo = f.codigo.trim().toUpperCase();
@@ -164,7 +167,7 @@ function RegistrarAeropuertos({ onCerrar, onListo, onImportar }) {
   };
 
   return (
-    <Modal titulo="Registrar aeropuertos" descripcion="Uno a la vez o el archivo de aeropuertos del curso." onCerrar={onCerrar} bloqueado={enviando} ancho="ancho"
+    <Modal titulo="Registrar aeropuertos" capa={capaLimiteImportaciones(cupoImportaciones, maxImportaciones)}  descripcion="Uno a la vez o el archivo de aeropuertos del curso." onCerrar={onCerrar} bloqueado={enviando} ancho="ancho"
       pie={<>
         <button type="button" className="boton boton--fantasma" onClick={onCerrar} disabled={enviando}>Cancelar</button>
         <button type="button" className="boton boton--primario" disabled={enviando} onClick={() => (modo === "manual" ? registrar() : (archivos.length ? onImportar(archivos, omitirErrores) : setError("Elige al menos un archivo.")))}>

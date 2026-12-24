@@ -1,8 +1,9 @@
 import { Client } from "@stomp/stompjs";
 import { WS_URL } from "../config";
 import { leerSesion } from "../auth/session";
-import { obtenerTokenAcceso } from "../auth/tokens";
+import { obtenerTokenAcceso, refrescar } from "../auth/tokens";
 import { escuchar } from "../auth/eventos";
+import { codigoDemoDeSesion } from "../auth/demo";
 
 // UN solo cliente STOMP para toda la pestaña. Las suscripciones se registran aquí y se
 // re-suscriben solas cuando la conexión se recupera (antes cada servicio abría su propio socket).
@@ -25,6 +26,13 @@ const oyentesDePerdida = new Set();
 // estado: "perdida" | "reintentando" | "recuperada"
 const avisarPerdida = (estado) => oyentesDePerdida.forEach((fn) => fn(estado));
 
+// Los tópicos de la operación son de cada espacio: una demo escucha los suyos y nunca los de la operación real
+const DE_OPERACION = /^\/topic\/operation/;
+function destinoReal(destino) {
+  const demo = codigoDemoDeSesion();
+  return demo && DE_OPERACION.test(destino) ? `/topic/espacio/${demo}/${destino.substring("/topic/".length)}` : destino;
+}
+
 function avisarConexion() {
   oyentesDeConexion.forEach((fn) => fn(conectado));
 }
@@ -39,7 +47,8 @@ function asegurarCliente() {
     heartbeatOutgoing: 10000,
     debug: () => {},
     beforeConnect: async () => {
-      const token = await obtenerTokenAcceso();
+      // Tras una caída el server pudo reiniciarse: se renueva para saber si la sesión sigue (la demo se cierra)
+      const token = fallosWs > 0 ? await refrescar().catch(() => leerSesion()?.tokenAcceso ?? null) : await obtenerTokenAcceso();
       cuentaConectada = leerSesion()?.usuario?.codigo ?? null;
       client.connectHeaders = token ? { Authorization: `Bearer ${token}` } : {};
       if (!token) await client.deactivate(); // sin sesión no se conecta (se reactiva al iniciar sesión)
@@ -49,7 +58,7 @@ function asegurarCliente() {
       fallosWs = 0;
       if (perdida) { perdida = false; avisarPerdida("recuperada"); }
       suscripciones.forEach((s) => {
-        s.stomp = client.subscribe(s.destino, s.handler);
+        s.stomp = client.subscribe(destinoReal(s.destino), s.handler);
       });
       avisarConexion();
     },
@@ -101,7 +110,7 @@ export function suscribir(destino, callback) {
     try { cuerpo = JSON.parse(mensaje.body); } catch { /* texto */ }
     callback(cuerpo, mensaje.headers?.destination ?? destino);
   };
-  const entrada = { destino, handler, stomp: conectado ? client.subscribe(destino, handler) : null };
+  const entrada = { destino, handler, stomp: conectado ? client.subscribe(destinoReal(destino), handler) : null };
   suscripciones.set(id, entrada);
   return () => {
     const e = suscripciones.get(id);

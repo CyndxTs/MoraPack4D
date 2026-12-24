@@ -13,19 +13,19 @@ import { esperarExportacion, prepararSeguimientoDeExportaciones } from "../../..
 import { Confirmacion } from "../../../components/Gestion/Gestion";
 import { escuchar } from "../../../auth/eventos";
 import { useAuth } from "../../../auth/AuthContext";
-import { MAX_SIMULACIONES, useTareaMientras, useTareas } from "../../../tareas/TareasContext";
+import { useTareaMientras, useTareas } from "../../../tareas/TareasContext";
 import ReporteModal from "../../../components/Reporte/ReporteModal";
 import { normalizarEstado, suscribir } from "../../../realtime/stompClient";
 import { useNotify } from "../../../notifications/NotificationContext";
 import { formatDuration, formatFecha, toServerDateTime } from "../../../utils/fechas";
 import { zonaCorta } from "../../../utils/zona";
 import ConfigurarSimulacionModal from "./ConfigurarSimulacionModal";
-import { borrarSimulacion, guardarMeta, guardarSolucion, leerMeta, leerSolucion, limpiarSimulacionesViejas, simulacionActiva } from "./simulacionStorage";
+import { anotarUltimoVuelo, borrarSimulacion, guardarMeta, guardarSolucion, leerMeta, leerSolucion, limpiarSimulacionesViejas, simulacionActiva } from "./simulacionStorage";
 
 const BASE = "/trabajador/simulacion";
 
 const ESTADO_TEXTO = {
-  EXITOSO: "Completada", COLAPSO: "Completada con colapso", FORZADO: "Detenida", ERRONEO: "Error en el server",
+  EXITOSO: "Completada", COLAPSO: "Completada con colapso", FORZADO: "Detenida", ERRONEO: "Error en el server", REINICIO: "Cancelada por reinicio",
 };
 
 /**
@@ -39,7 +39,7 @@ export default function Simulacion() {
   const { state: estadoRuta } = useLocation();
   const notify = useNotify();
   const { usuario } = useAuth();
-  const { simulacionesAbiertas, descartarSimulacion } = useTareas();
+  const { simulacionesAbiertas, maxSimulaciones, descartarSimulacion } = useTareas();
 
   // Entrar a "Simulación" lleva a la simulación abierta (sigue corriendo en el server aunque se cambie de pestaña)
   useEffect(() => {
@@ -108,13 +108,13 @@ export default function Simulacion() {
 
   // Máximo de simulaciones abiertas (en curso o terminadas sin quitar del panel)
   const abrirConfiguracion = useCallback(() => {
-    if (simulacionesAbiertas >= MAX_SIMULACIONES) {
-      notify("warning", `Tienes ${MAX_SIMULACIONES} simulaciones abiertas. Termina una desde el panel de tareas para iniciar otra.`);
+    if (simulacionesAbiertas >= maxSimulaciones) {
+      notify("warning", `Tienes ${maxSimulaciones} ${maxSimulaciones === 1 ? "simulación abierta" : "simulaciones abiertas"}. Termina una desde el panel de tareas para iniciar otra.`);
       return false;
     }
     setConfigAbierta(true);
     return true;
-  }, [simulacionesAbiertas, notify]);
+  }, [simulacionesAbiertas, maxSimulaciones, notify]);
 
   // "Nueva simulación" llega aquí con { nueva, configurar }: se abre la configuración directamente
   useEffect(() => {
@@ -122,7 +122,7 @@ export default function Simulacion() {
   }, [idTransaccion, estadoRuta]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const nuevaSimulacion = () => {
-    if (simulacionesAbiertas >= MAX_SIMULACIONES) { abrirConfiguracion(); return; }
+    if (simulacionesAbiertas >= maxSimulaciones) { abrirConfiguracion(); return; }
     navigate(BASE, { state: { nueva: true, configurar: true } });
   };
 
@@ -153,6 +153,7 @@ export default function Simulacion() {
       if (!metaRef.current?.realInicioMs) actualizarMeta({ realInicioMs: Date.now() });
       setEscenario((prev) => aplicarSolucion(prev, solucion, ahora(), { acumular: true }));
       guardarSolucion(idTransaccion, solucion);
+      anotarUltimoVuelo(idTransaccion, solucion);
     });
     const offEst = suscribir(`/topic/simulation-status-${idTransaccion}`, (status) => {
       const { estadoEjecucion, estadoFinalizacion, mensaje } = normalizarEstado(status);
@@ -178,6 +179,7 @@ export default function Simulacion() {
       if (estado.solucion) {
         if (!metaRef.current?.realInicioMs) actualizarMeta({ realInicioMs: Date.now() });
         setEscenario((prev) => aplicarSolucion(prev, estado.solucion, ahora(), { acumular: true }));
+        anotarUltimoVuelo(idTransaccion, estado.solucion);
       }
       if (estado.colapso && !metaRef.current?.colapso) actualizarMeta({ colapso: estado.colapso });
       if (estado.enCurso === false && estado.existe !== false && !metaRef.current?.terminada) {
@@ -211,7 +213,7 @@ export default function Simulacion() {
   //  colapso: en curso con colapso. Se abre solo la primera vez; cerrarlo (X/afuera) o "Finalizar" pide confirmar.
   //  final:   terminó su plazo. Se abre solo; cerrarlo o "Finalizar" pide confirmar y termina la simulación.
   // Si estaba abierto, sigue abierto al volver a esta simulación (se guarda en su meta).
-  const terminadaVisual = !!meta && (!!meta.congeladoEn || meta.terminada === "ERRONEO");
+  const terminadaVisual = !!meta && (!!meta.congeladoEn || ["ERRONEO", "REINICIO"].includes(meta.terminada));
   const enColapso = !!meta?.colapso || meta?.terminada === "COLAPSO";
   const modoDashboard = terminadaVisual ? "final" : enColapso ? "colapso" : "vivo";
   const dashboardAbierto = !!meta?.dashboard && (!!meta?.realInicioMs || !!meta?.terminada);
@@ -281,7 +283,7 @@ export default function Simulacion() {
     if (metaRef.current?.reporte && metaRef.current?.terminada) { setReporteAbierto(true); return; }
     setGenerando(true);
     try {
-      await conTarea({ titulo: "Generando reporte de la simulación", tituloOk: "Reporte de la simulación listo", reintentable: false }, async ({ aceptada }) => {
+      await conTarea({ titulo: "Generando reporte de la simulación", tituloOk: "Reporte de la simulación listo", reintentable: false, tipo: "exportacion" }, async ({ aceptada }) => {
         await prepararSeguimientoDeExportaciones();
         const idExportacion = await iniciarExportacion(id, "SIMULACION");
         aceptada(); // el server ya empezó: sin timeout ni reintentos, el final llega por WebSocket
@@ -326,7 +328,8 @@ export default function Simulacion() {
   ) : null;
 
   const textoColapso = typeof meta?.colapso === "string" ? meta.colapso : "Hay pedidos que ya no pueden entregarse dentro de su plazo.";
-  const alertaColapso = meta?.terminada === "ERRONEO" ? { titulo: "La simulación terminó con error", mensaje: meta?.mensajeColapso || "El server no pudo completar la simulación." }
+  const alertaColapso = meta?.terminada === "REINICIO" ? { titulo: "Simulación cancelada", mensaje: meta.mensajeColapso }
+    : meta?.terminada === "ERRONEO" ? { titulo: "La simulación terminó con error", mensaje: meta?.mensajeColapso || "El server no pudo completar la simulación." }
     : enColapso ? {
       titulo: terminadaVisual ? "La simulación terminó en estado de colapso" : "Sistema en estado de colapso",
       mensaje: `${textoColapso} ${terminadaVisual ? "" : "La simulación sigue hasta el fin de su plazo. "}(${escenario.noAtendidos.length} sin atender en el último bloque)`,

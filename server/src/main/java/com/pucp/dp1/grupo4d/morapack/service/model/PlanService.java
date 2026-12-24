@@ -60,8 +60,8 @@ public class PlanService {
         return planRepository.findAllByHabilitadoTrue();
     }
 
-    public List<PlanEntity> findAllConEventos() {
-        return planRepository.findAllConEventos();
+    public List<PlanEntity> findAllConAeropuertos() {
+        return planRepository.findAllConAeropuertos();
     }
 
     public List<PlanEntity> findAll(Pageable pageable) {
@@ -106,8 +106,8 @@ public class PlanService {
         String codDestino = G4DUtility.Convertor.toAdmissible(request.getCodDestino());
         Pageable pageable = org.springframework.data.domain.PageRequest.of(pagina, tamanio);
         org.springframework.data.domain.Page<PlanEntity> resultado = "desc".equalsIgnoreCase(request.getOrden())
-                ? planRepository.buscarDesc(texto, codOrigen, codDestino, pageable)
-                : planRepository.buscarAsc(texto, codOrigen, codDestino, pageable);
+                ? planRepository.buscarDesc(texto, codOrigen, codDestino, G4DUtility.Convertor.toAdmissible(request.getEstado()), pageable)
+                : planRepository.buscarAsc(texto, codOrigen, codDestino, G4DUtility.Convertor.toAdmissible(request.getEstado()), pageable);
         List<DTO> dtos = new ArrayList<>();
         resultado.getContent().forEach(entity -> dtos.add(planMapper.toDTO(entity)));
         ListResponse response = new ListResponse(true, String.format("Planes encontrados: %d", resultado.getTotalElements()), dtos);
@@ -243,14 +243,16 @@ public class PlanService {
         }
     }
 
-    // Deshabilitar: no si la operación lo usa (vuelos suyos de ahora en adelante con carga vigente)
-    @Transactional
-    public com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse deshabilitar(String codigo) {
-        PlanEntity plan = this.findByCodigo(codigo == null ? "" : codigo.trim()).orElseThrow(() -> new G4DException(String.format("El plan ('%s') no existe.", codigo)));
-        long uso = planRepository.contarUsoEnOperacion(plan.getId(), java.time.LocalDateTime.now());
-        if (uso > 0) throw new G4DException(String.format("El plan %s lleva carga de la operación en sus próximos vuelos: no se puede deshabilitar.", plan.getCodigo()));
-        plan.setHabilitado(false);
-        this.save(plan);
-        return new com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse(true, String.format("Plan %s deshabilitado.", plan.getCodigo()));
+    // ---------- Baja (la completa ProcesosService cuando aterriza su último vuelo con carga) ----------
+    public PlanEntity requerir(String codigo) {
+        return this.findByCodigo(codigo == null ? "" : codigo.trim()).orElseThrow(() -> new G4DException(String.format("El plan ('%s') no existe.", codigo)));
+    }
+
+    public long contarUsoEnOperacion(PlanEntity plan) {
+        return planRepository.contarUsoEnOperacion(plan.getId(), java.time.LocalDateTime.now());
+    }
+
+    public List<PlanEntity> enBaja() {
+        return planRepository.findAllByEstadoAndHabilitadoTrue(com.pucp.dp1.grupo4d.morapack.model.enumeration.EstadoCatalogo.EN_BAJA);
     }
 }

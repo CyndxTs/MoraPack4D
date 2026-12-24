@@ -28,3 +28,9 @@ export async function registrarMiPedido(codDestino, cantidadSolicitada) {
 }
 
 export const cancelarMiPedido = (codigo) => post("/cliente/pedidos/cancelar", { codigo });
+
+// "Simular entrega": { existe, id, estado: CARGANDO | LISTA | ERROR, mensaje, solucion, inicio }
+export const iniciarSimulacionDeEntregas = () => post("/cliente/simulacion/iniciar");
+export const estadoSimulacionDeEntregas = () => post("/cliente/simulacion/estado");
+export const sigueSimulacionDeEntregas = async () => (await post("/cliente/simulacion/estado?resumen=true")).existe !== false;
+export const detenerSimulacionDeEntregas = () => post("/cliente/simulacion/detener");

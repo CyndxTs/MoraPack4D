@@ -6,6 +6,8 @@
 
 package com.pucp.dp1.grupo4d.morapack.mapper;
 
+import com.pucp.dp1.grupo4d.morapack.util.G4DUtility;
+import com.pucp.dp1.grupo4d.morapack.model.dto.CierreDTO;
 import com.pucp.dp1.grupo4d.morapack.model.algorithm.Aeropuerto;
 import com.pucp.dp1.grupo4d.morapack.model.algorithm.Registro;
 import com.pucp.dp1.grupo4d.morapack.model.dto.AeropuertoDTO;
@@ -34,6 +36,7 @@ public class AeropuertoMapper {
         dto.setHusoHorario(algorithm.getHusoHorario());
         dto.setCapacidad(algorithm.getCapacidad());
         dto.setEsSede(algorithm.getEsSede());
+        algorithm.getCierres().forEach(c -> dto.getCierres().add(new CierreDTO(G4DUtility.Convertor.toDisplayString(c.desde()), c.hasta() != null ? G4DUtility.Convertor.toDisplayString(c.hasta()) : null)));
         dto.setLatitud(algorithm.getLatitud());
         dto.setLongitud(algorithm.getLongitud());
         List<RegistroDTO> registrosDTO = new ArrayList<>();
@@ -58,13 +61,8 @@ public class AeropuertoMapper {
         dto.setEsSede(entity.getEsSede());
         dto.setLatitud(entity.getLatitudDEC());
         dto.setLongitud(entity.getLongitudDEC());
-        List<RegistroDTO> registrosDTO = new ArrayList<>();
-        List<RegistroEntity> registrosEntity = entity.getRegistros();
-        for (RegistroEntity registroEntity : registrosEntity) {
-            RegistroDTO registroDTO = registroMapper.toDTO(registroEntity);
-            registrosDTO.add(registroDTO);
-        }
-        dto.setRegistros(registrosDTO);
+        dto.setAbierto(entity.getAbierto());
+        // Sin registros: el contenido de los almacenes depende del espacio y viaja con cada solución
         return dto;
     }
 }

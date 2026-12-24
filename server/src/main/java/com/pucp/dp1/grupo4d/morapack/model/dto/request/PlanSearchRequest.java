@@ -14,6 +14,7 @@ public class PlanSearchRequest {
     private String texto;
     private String codOrigen;
     private String codDestino;
+    private String estado;  // ACTIVO | EN_BAJA | INACTIVO | null
     private String orden;   // "asc" (por defecto) | "desc"
     private Integer pagina;
     private Integer tamanio;

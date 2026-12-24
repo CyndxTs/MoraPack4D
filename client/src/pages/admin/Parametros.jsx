@@ -1,10 +1,15 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Campo, Interruptor, PaginaGestion } from "../../components/Gestion/Gestion";
-import { RangeSelector } from "../../components/UI/ui";
+import { Interruptor, PaginaGestion } from "../../components/Gestion/Gestion";
+import BarraAlerta from "../../components/Deslizador/BarraAlerta";
 import FactorBar from "../../components/FactorBar/FactorBar";
+import CampoParametro from "../../parametros/CampoParametro";
+import { AYUDA_FACTORES, ETIQUETAS_FACTORES, FACTORES, GVNS_MEJORA, GVNS_SIEMPRE, NOTA_GVNS, validarParametros } from "../../parametros/definiciones";
 import { obtenerParametros } from "../../api/catalogos";
 import { guardarParametros } from "../../api/importacion";
+import { useAuth } from "../../auth/AuthContext";
+import { esSoloLectura } from "../../auth/demo";
 import { useNotify } from "../../notifications/NotificationContext";
+import { aplicarAlertas } from "../../scenario/alertas";
 import { conTarea } from "../../tareas/bus";
 import { escuchar } from "../../auth/eventos";
 
@@ -14,52 +19,7 @@ let cache = null; // { original, p }
 escuchar("logout", () => { cache = null; });
 escuchar("sesion-expirada", () => { cache = null; });
 
-// Rangos válidos (mismas reglas que el server). 'rango': se elige con el selector de puntos (pocos valores)
-const R = {
-  minutosEsperaReplanificacion: { min: 10, max: 60, paso: 5, rango: true },
-  minutosEsperaPurga: { min: 60, max: 180, paso: 15, rango: true },
-  minutosUmbralReplanificacion: { min: 5, max: 10, paso: 1, rango: true },
-  maxSimulacionesUsuario: { min: 1, max: 5, paso: 1, rango: true },
-  maxImportacionesUsuario: { min: 1, max: 5, paso: 1, rango: true },
-  maxExportacionesUsuario: { min: 1, max: 5, paso: 1, rango: true },
-  maxDiasEntregaIntracontinental: { min: 1, max: 7, paso: 1, rango: true },
-  maxDiasEntregaIntercontinental: { min: 1, max: 7, paso: 1, rango: true },
-  minHorasEstancia: { min: 1, max: 24, paso: 1 },
-  maxHorasEstancia: { min: 1, max: 24, paso: 1 },
-  maxHorasRecojo: { min: 1, max: 12, paso: 1 },
-  precioProducto: { min: 0.01, max: 99999999.99, paso: 0.01 },
-  maxPedidosEnCursoCliente: { min: 5, max: 15, paso: 1, rango: true },
-  probabilidadReplanificacion: { min: 0.05, max: 0.5, paso: 0.05, rango: true },
-  dMin: { min: 0.005, max: 0.05, paso: 0.005, rango: true },
-  iMax: { min: 1, max: 5, paso: 1, rango: true },
-  eleMin: { min: 1, max: 3, paso: 1, rango: true },
-  eleMax: { min: 1, max: 3, paso: 1, rango: true },
-  kMin: { min: 3, max: 7, paso: 1, rango: true },
-  kMax: { min: 3, max: 7, paso: 1, rango: true },
-  nMax: { min: 5, max: 10, paso: 1, rango: true },
-  tMax: { min: 5, max: 30, paso: 5, rango: true },
-  factorDeUmbralDeAberracion: { min: 1.005, max: 1.05, paso: 0.005, rango: true },
-};
-const FACTORES = ["factorDeUtilizacionTemporal", "factorDeDesviacionEspacial", "factorDeDisposicionOperacional"];
-
-// Errores por campo (se muestran bajo cada campo); vacío = válido
-function validar(p) {
-  const e = {};
-  Object.entries(R).forEach(([k, r]) => {
-    const v = Number(p[k]);
-    if (p[k] === "" || p[k] == null || !Number.isFinite(v)) e[k] = "Escribe un valor.";
-    else if (v < r.min - 1e-9 || v > r.max + 1e-9) e[k] = `Debe estar entre ${r.min} y ${r.max}.`;
-    else if (r.paso === 1 && !Number.isInteger(v)) e[k] = "Debe ser un número entero.";
-  });
-  if (!e.minHorasEstancia && !e.maxHorasEstancia && Number(p.minHorasEstancia) >= Number(p.maxHorasEstancia)) {
-    e.minHorasEstancia = "Debe ser menor que la estancia máxima.";
-    e.maxHorasEstancia = "Debe ser mayor que la estancia mínima.";
-  }
-  if (Number(p.eleMin) > Number(p.eleMax)) e.eleMin = "El mínimo no puede superar al máximo.";
-  if (Number(p.kMin) > Number(p.kMax)) e.kMin = "El mínimo no puede superar al máximo.";
-  if (Math.abs(FACTORES.reduce((s, k) => s + Number(p[k] || 0), 0) - 10000) > 0.5) e.factores = "Los tres factores deben sumar 10 000.";
-  return e;
-}
+const SECCIONES = ["Sistema", "Automatización de la Operación", "Entregas y Pedidos", "Motor de Planificación (GVNS)"];
 
 function Seccion({ titulo, descripcion, children }) {
   const [abierta, setAbierta] = useState(true);
@@ -76,6 +36,8 @@ function Seccion({ titulo, descripcion, children }) {
 
 export default function Parametros() {
   const notify = useNotify();
+  const { usuario } = useAuth();
+  const soloLectura = esSoloLectura(usuario);
   const [original, setOriginal] = useState(() => cache?.original ?? null);
   const [p, setP] = useState(() => cache?.p ?? null);
   const [guardando, setGuardando] = useState(false);
@@ -102,7 +64,7 @@ export default function Parametros() {
     } catch { /* el error queda en la tarea del panel */ } finally { setGuardando(false); }
   };
 
-  const errores = useMemo(() => (p ? validar(p) : {}), [p]);
+  const errores = useMemo(() => (p ? validarParametros(p) : {}), [p]);
   const hayErrores = Object.keys(errores).length > 0;
   // Diff contra lo que este administrador cargó: lo demás lo conserva el server aunque otro admin lo cambie
   const diff = useMemo(() => {
@@ -115,23 +77,14 @@ export default function Parametros() {
 
   const set = (k) => (v) => setP((x) => ({ ...x, [k]: v }));
   const err = (k) => (intento || (p && original && p[k] !== original[k]) ? errores[k] : null);
-
-  const rango = (k, label, hint) => (
+  const campo = (k, ayuda) => <CampoParametro key={k} clave={k} valor={p[k]} onChange={set(k)} error={err(k)} ayuda={ayuda} disabled={soloLectura} />;
+  const interruptor = (k, etiqueta, descripcion) => <Interruptor etiqueta={etiqueta} descripcion={descripcion} activo={!!p[k]} onChange={set(k)} disabled={soloLectura} />;
+  const alerta = (etiqueta, a, r, minRojo, ayuda) => (
     <div className="campo">
-      <label>{label}</label>
-      <RangeSelector min={R[k].min} max={R[k].max} step={R[k].paso} value={Number(p[k])} onChange={(v) => set(k)(Number(v))} />
-      {err(k) ? <small className="campo__error">{err(k)}</small> : hint && <small>{hint}</small>}
+      <label>{etiqueta}</label>
+      <BarraAlerta etiqueta={etiqueta} amarillo={p[a]} rojo={p[r]} minRojo={minRojo} disabled={soloLectura} onChange={([x, y]) => setP((q) => ({ ...q, [a]: x, [r]: y }))} />
+      <small>{ayuda}</small>
     </div>
-  );
-  const numero = (k, label, hint, unidad) => (
-    <Campo req label={label} hint={err(k) ? undefined : hint}>
-      <span className={`entrada-unidad${err(k) ? " is-error" : ""}`}>
-        <input type="number" min={R[k].min} max={R[k].max} step={R[k].paso} value={p[k] ?? ""} aria-invalid={!!err(k)}
-          onChange={(e) => set(k)(e.target.value === "" ? "" : Number(e.target.value))} />
-        {unidad && <em>{unidad}</em>}
-      </span>
-      {err(k) && <small className="campo__error">{err(k)}</small>}
-    </Campo>
   );
 
   const guardar = async () => {
@@ -148,6 +101,7 @@ export default function Parametros() {
         return { ...nuevos, mensaje: `${Object.keys(diff).length} ${Object.keys(diff).length === 1 ? "valor actualizado" : "valores actualizados"}.` };
       }).then(({ mensaje, ...nuevos }) => nuevos);
       setOriginal(r); setP(r); setIntento(false);
+      aplicarAlertas(r);
       // El panel de salud lee esta preferencia antes de poder consultar la BD
       try { localStorage.setItem("morapack.verificarSalud", r?.verificarSalud === false ? "0" : "1"); } catch { /* nada */ }
     } catch { /* el error queda en la tarea del panel */ } finally {
@@ -155,76 +109,72 @@ export default function Parametros() {
     }
   };
 
-  const autoReplan = !!p?.replanificacionAutomatica;
   const porRegistro = !!(p?.replanificarAlRegistrarPedido || p?.replanificarAlRegistrarEvento);
 
   return (
-    <PaginaGestion titulo="Parámetros" descripcion="Valores con los que el server planifica la operación. Cada simulación parte de estos valores y puede ajustarlos.">
+    <PaginaGestion titulo="Parámetros" descripcion={soloLectura
+      ? "Valores con los que trabaja el sistema. En la demo solo puedes verlos."
+      : "Valores con los que trabaja el sistema. Cada simulación parte de ellos y puede ajustar los suyos."}>
       {!p ? <EsqueletoParametros /> : (
         <>
-          <Seccion titulo="Automatización y Sistema" descripcion="Lo que el server hace solo y los límites por usuario.">
-            <Interruptor etiqueta="Replanificación automática" descripcion="El server replanifica la operación sin que un trabajador lo lance." activo={autoReplan} onChange={set("replanificacionAutomatica")} />
-            {autoReplan && (
+          <Seccion titulo={SECCIONES[0]} descripcion="Límites por persona, acceso, demo y estado del servidor.">
+            <div className="campos campos--param">
+              {["maxSimulacionesUsuario", "maxImportacionesUsuario", "maxExportacionesUsuario", "maxFallosSesion", "minutosBloqueoSesion"].map((k) => campo(k))}
+            </div>
+            {interruptor("demoActiva", "Activar demo", "Permite entrar con las cuentas demo. Al apagarla, las demos abiertas siguen hasta que termine su sesión.")}
+            {p.demoActiva && (
+              <div className="sub-param campos campos--param">{["maxDemos", "horasBorrarDemo", "maxPedidosDemo", "maxEventosDemo"].map((k) => campo(k))}</div>
+            )}
+            {interruptor("verificarSalud", "Verificar salud del servidor", "Al abrir la web, el panel de tareas avisa mientras el servidor y la base de datos despiertan.")}
+          </Seccion>
+
+          <Seccion titulo={SECCIONES[1]} descripcion="Lo que el server hace solo con la operación real y cuándo se avisa.">
+            {interruptor("replanificacionAutomatica", "Replanificar automáticamente", "El server actualiza el plan sin que un trabajador lo pida.")}
+            {p.replanificacionAutomatica && (
               <div className="sub-param">
-                <Interruptor etiqueta="Al registrar pedidos" descripcion="El primer pedido de operación registrado programa una replanificación." activo={!!p.replanificarAlRegistrarPedido} onChange={set("replanificarAlRegistrarPedido")} />
-                <Interruptor etiqueta="Al registrar eventos" descripcion="El primer evento de operación registrado programa una replanificación." activo={!!p.replanificarAlRegistrarEvento} onChange={set("replanificarAlRegistrarEvento")} />
-                {rango("minutosEsperaReplanificacion", "Minutos de espera", porRegistro
+                {interruptor("replanificarAlRegistrarPedido", "Cuando llega un pedido", "El primer pedido registrado programa una replanificación; los siguientes entran en la misma.")}
+                {interruptor("replanificarAlRegistrarEvento", "Cuando se registra un evento", "Igual que con los pedidos, con eventos de vuelo y de aeropuerto.")}
+                {campo("minutosEsperaReplanificacion", porRegistro
                   ? `Se replanifica ${p.minutosEsperaReplanificacion} min después del primer registro.`
-                  : `Sin registros activados: se replanifica cada ${p.minutosEsperaReplanificacion} min.`)}
+                  : `Sin ninguna de las dos opciones, se replanifica cada ${p.minutosEsperaReplanificacion} min.`)}
               </div>
             )}
-            <Interruptor etiqueta="Purga automática" descripcion="Borra los datos de operación que ya no se usan." activo={!!p.purgaAutomatica} onChange={set("purgaAutomatica")} />
-            {p.purgaAutomatica && (
-              <div className="sub-param">{rango("minutosEsperaPurga", "Minutos de espera entre purgas")}</div>
-            )}
-            <Interruptor etiqueta="Verificar salud del servidor" descripcion="Al abrir la web, el panel de tareas avisa mientras el servidor y la base de datos despiertan." activo={p.verificarSalud ?? true} onChange={set("verificarSalud")} />
+            <div className="campos campos--param">{campo("minutosUmbralReplanificacion")}</div>
+            {interruptor("purgaAutomatica", "Limpiar datos antiguos automáticamente", "Borra por partes lo que ya terminó y nadie usa. Se detiene mientras se replanifica.")}
+            {p.purgaAutomatica && <div className="sub-param campos campos--param">{["minutosEsperaPurga", "diasConservacion"].map((k) => campo(k))}</div>}
             <div className="campos campos--param">
-              {rango("minutosUmbralReplanificacion", "Umbral de replanificación (min)", "Margen para lo que despega mientras se calcula el plan.")}
-              {rango("maxSimulacionesUsuario", "Máximo de simulaciones por usuario")}
-              {rango("maxImportacionesUsuario", "Máximo de importaciones por usuario", "Archivos subiéndose a la vez.")}
-              {rango("maxExportacionesUsuario", "Máximo de exportaciones por usuario", "Reportes generándose a la vez.")}
+              {alerta("Alerta de ocupación de almacenes", "alertaAlmacenAmarillo", "alertaAlmacenRojo", 60, "Color de cada aeropuerto en el mapa según lo lleno que está su almacén.")}
+              {alerta("Alerta de ocupación de vuelos", "alertaVueloAmarillo", "alertaVueloRojo", 70, "Color de cada avión en el mapa según su carga.")}
             </div>
           </Seccion>
 
-          <Seccion titulo="Reglas del Servicio" descripcion="Plazos, almacenes y condiciones para los clientes.">
+          <Seccion titulo={SECCIONES[2]} descripcion="Plazos, escalas y condiciones para los clientes.">
             <div className="campos campos--param">
-              {rango("maxDiasEntregaIntracontinental", "Entrega en el mismo continente (días)")}
-              {rango("maxDiasEntregaIntercontinental", "Entrega entre continentes (días)")}
-              {numero("minHorasEstancia", "Estancia mínima en escala", "Entre 1 y 24 h.", "h")}
-              {numero("maxHorasEstancia", "Estancia máxima en escala", "Entre 1 y 24 h.", "h")}
-              {numero("maxHorasRecojo", "Tiempo para recoger en destino", "Entre 1 y 12 h.", "h")}
-              {numero("precioProducto", "Precio por producto", "Lo que paga el cliente por cada producto.", "USD")}
-              {rango("maxPedidosEnCursoCliente", "Máximo de pedidos en curso por cliente")}
+              {["maxDiasEntregaIntracontinental", "maxDiasEntregaIntercontinental", "minHorasEstancia", "maxHorasEstancia", "maxHorasRecojo", "precioProducto", "maxPedidosEnCursoCliente", "horasLimiteCancelacion", "maxProductosPedido"].map((k) => campo(k))}
             </div>
           </Seccion>
 
-          <Seccion titulo="Algoritmo de Planificación (GVNS)" descripcion="Ajustes de la metaheurística. Cambian la calidad y el tiempo de cada plan.">
+          <Seccion titulo={SECCIONES[3]} descripcion="Cómo se busca el mejor plan. Cambian su calidad y lo que tarda.">
             <div className="campos campos--param">
-              {rango("probabilidadReplanificacion", "Probabilidad de replanificación aleatoria")}
-              {rango("dMin", "Diferencia mínima considerable (dMin)")}
-              {rango("iMax", "Intentos máximos de exploración inicial (iMax)")}
-              {rango("nMax", "Intentos por nivel de perturbación (nMax)")}
-              {rango("eleMin", "Nivel mínimo de búsqueda local (ℓ mín.)")}
-              {rango("eleMax", "Nivel máximo de búsqueda local (ℓ máx.)")}
-              {rango("kMin", "Nivel mínimo de perturbación (k mín.)")}
-              {rango("kMax", "Nivel máximo de perturbación (k máx.)")}
-              {rango("tMax", "Tiempo máximo de exploración global (tMax, s)")}
-              {rango("factorDeUmbralDeAberracion", "Factor de umbral de aberración")}
+              {GVNS_SIEMPRE.map((k) => campo(k))}
               <div className="campo campo--completo">
                 <label>Pesos de la función objetivo</label>
-                <FactorBar etiquetas={["Utilización temporal", "Desviación espacial", "Disposición operacional"]}
-                  valores={FACTORES.map((k) => Number(p[k]))}
+                <FactorBar etiquetas={ETIQUETAS_FACTORES} valores={FACTORES.map((k) => Number(p[k]))} disabled={soloLectura}
                   onChange={([a, b, c]) => setP((x) => ({ ...x, [FACTORES[0]]: a, [FACTORES[1]]: b, [FACTORES[2]]: c }))} />
-                {errores.factores && <small className="campo__error">{errores.factores}</small>}
+                {errores.factores ? <small className="campo__error">{errores.factores}</small> : <small>{AYUDA_FACTORES}</small>}
               </div>
+              <p className="campos__nota">{NOTA_GVNS}</p>
+              {GVNS_MEJORA.map((k) => campo(k))}
             </div>
           </Seccion>
 
-          <div className="barra-guardar">
-            {intento && hayErrores && <span className="barra-guardar__error">Hay campos por corregir.</span>}
-            <button type="button" className="boton boton--fantasma" disabled={!cambios || guardando} onClick={descartar}>Descartar</button>
-            <button type="button" className="boton boton--primario" disabled={!cambios || guardando} onClick={guardar}>{guardando ? "Guardando..." : "Guardar cambios"}</button>
-          </div>
+          {!soloLectura && (
+            <div className="barra-guardar">
+              {intento && hayErrores && <span className="barra-guardar__error">Hay campos por corregir.</span>}
+              <button type="button" className="boton boton--fantasma" disabled={!cambios || guardando} onClick={descartar}>Descartar</button>
+              <button type="button" className="boton boton--primario" disabled={!cambios || guardando} onClick={guardar}>{guardando ? "Guardando..." : "Guardar cambios"}</button>
+            </div>
+          )}
         </>
       )}
     </PaginaGestion>
@@ -236,10 +186,10 @@ function EsqueletoParametros() {
   const bloque = (k) => <div key={k} className="esq-campo"><span className="esq esq--etiqueta" /><span className="esq esq--control" /></div>;
   return (
     <div className="esq-parametros" aria-busy="true" aria-label="Cargando parámetros">
-      {["Automatización y Sistema", "Reglas del Servicio", "Algoritmo de Planificación (GVNS)"].map((t, i) => (
+      {SECCIONES.map((t, i) => (
         <section key={t} className="tarjeta seccion-param is-abierta">
           <div className="seccion-param__cabecera"><span><h2>{t}</h2><p><span className="esq esq--texto" /></p></span></div>
-          <div className="campos campos--param">{Array.from({ length: i === 2 ? 8 : 6 }, (_, k) => bloque(k))}</div>
+          <div className="campos campos--param">{Array.from({ length: i === 3 ? 8 : 6 }, (_, k) => bloque(k))}</div>
         </section>
       ))}
     </div>

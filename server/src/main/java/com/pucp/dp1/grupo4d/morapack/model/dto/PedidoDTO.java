@@ -30,5 +30,6 @@ public class PedidoDTO implements DTO {
     private String fechaHoraPrimeraSalida;
     private String fechaHoraUltimaLlegada;
     private Boolean cancelable;
+    private Boolean cancelacionSolicitada;
     private String ciudadDestino;
 }

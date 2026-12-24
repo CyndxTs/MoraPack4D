@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
-import { listarAeropuertosCliente, listarMisPedidos, obtenerMiOperacion } from "../../api/cliente";
+import { listarAeropuertosCliente, listarMisPedidos, obtenerCondiciones, obtenerMiOperacion } from "../../api/cliente";
+import { aplicarAlertas } from "../../scenario/alertas";
 import { escuchar } from "../../auth/eventos";
 import { ponerTarea } from "../../tareas/bus";
 import { invalidarPaginado } from "../../paginacion/usePaginado";
@@ -16,10 +17,12 @@ const REINTENTO_CARGA_MS = 4000;       // mientras el server reconstruye la oper
 const PEDIDOS_FRESCOS_MS = 10000;      // al volver a la pantalla, la lista se reutiliza si es reciente
 
 const inicial = () => ({
-  codUsuario: null,
+  cuenta: null,             // usuario + demo: otra demo son otros pedidos aunque el usuario sea el mismo
   aeropuertos: null,
+  condiciones: null,        // plazos, límites y precio vigentes (Parámetros)
   operacion: null,          // { solucion, estado, version, recibidaEn }
   pedidos: null,            // pedidos en curso (los entregados se paginan aparte)
+  errorPedidos: null,       // por qué no llegó la lista (null = sin error)
   actualizando: false,      // petición de operación en curso
   recargando: false,        // carga visible (login, F5 o ⟳) en curso: el botón queda bloqueado
 });
@@ -28,7 +31,7 @@ const TAREA = "envios";
 
 let estado = inicial();
 const oyentes = new Set();
-const enCurso = { aeropuertos: null, operacion: null, pedidos: null };
+const enCurso = { aeropuertos: null, condiciones: null, operacion: null, pedidos: null };
 let pedidosEn = 0;
 let reintento = null;
 let cargaVisible = false;
@@ -98,6 +101,15 @@ export function cargarAeropuertos() {
   });
 }
 
+export function cargarCondiciones() {
+  return unaVez("condiciones", async () => {
+    const condiciones = await obtenerCondiciones();
+    aplicarAlertas(condiciones);
+    set({ condiciones });
+    return condiciones;
+  });
+}
+
 export function cargarOperacion({ forzar = false } = {}) {
   if (!forzar && estado.operacion) return Promise.resolve(estado.operacion);
   return unaVez("operacion", async () => {
@@ -132,19 +144,27 @@ function cargarTodo() {
 export function cargarPedidos({ forzar = false } = {}) {
   if (!forzar && estado.pedidos && Date.now() - pedidosEn < PEDIDOS_FRESCOS_MS) return Promise.resolve(estado.pedidos);
   return unaVez("pedidos", async () => {
-    const { pedidos } = await listarMisPedidos(0, 50, "EN_CURSO");
-    pedidosEn = Date.now();
-    set({ pedidos });
-    return pedidos;
+    set({ errorPedidos: null });
+    try {
+      const { pedidos } = await listarMisPedidos(0, 50, "EN_CURSO");
+      pedidosEn = Date.now();
+      set({ pedidos });
+      return pedidos;
+    } catch (e) {
+      set({ errorPedidos: e.message || "Intenta de nuevo en unos minutos." });
+      throw e;
+    }
   });
 }
 
 // Al iniciar sesión (o recargar) como cliente: todo se pide una vez
-export function iniciarDatosCliente(codUsuario) {
-  if (!codUsuario || estado.codUsuario === codUsuario) return;
+export function iniciarDatosCliente(codUsuario, codigoDemo) {
+  const cuenta = codUsuario ? `${codUsuario}@${codigoDemo ?? ""}` : null;
+  if (!cuenta || estado.cuenta === cuenta) return;
   reiniciar();
-  set({ codUsuario });
+  set({ cuenta });
   cargarAeropuertos().catch(() => {});
+  cargarCondiciones().catch(() => {});
   empezarCargaVisible();
   cargarTodo().catch(() => {});
 }

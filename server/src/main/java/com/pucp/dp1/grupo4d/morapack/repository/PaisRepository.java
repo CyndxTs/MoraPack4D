@@ -33,6 +33,7 @@ public interface PaisRepository extends JpaRepository<PaisEntity, Integer> {
         WHERE p.habilitado = 1
           AND (:texto IS NULL OR LOWER(p.nombre) LIKE LOWER(CONCAT('%', :texto, '%')))
           AND (:continente IS NULL OR c.nombre = :continente)
+          AND (:estado IS NULL OR p.estado = :estado)
         ORDER BY p.nombre ASC
         """,
         countQuery = """
@@ -42,10 +43,11 @@ public interface PaisRepository extends JpaRepository<PaisEntity, Integer> {
         WHERE p.habilitado = 1
           AND (:texto IS NULL OR LOWER(p.nombre) LIKE LOWER(CONCAT('%', :texto, '%')))
           AND (:continente IS NULL OR c.nombre = :continente)
+          AND (:estado IS NULL OR p.estado = :estado)
         """,
         nativeQuery = true
     )
-    Page<PaisEntity> buscar(@Param("texto") String texto, @Param("continente") String continente, Pageable pageable);
+    Page<PaisEntity> buscar(@Param("texto") String texto, @Param("continente") String continente, @Param("estado") String estado, Pageable pageable);
 
     // Listar pagina de países por sus atributos (propios + nombre del continente)
     @Query(

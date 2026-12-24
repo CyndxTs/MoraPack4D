@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { DateTimeInline, RangeSelector } from "../../../components/UI/ui";
-import ParametrosForm from "../../../scenario/ParametrosForm";
+import { DateTimeInline } from "../../../components/UI/ui";
+import Deslizador from "../../../components/Deslizador/Deslizador";
+import { validarParametros } from "../../../parametros/definiciones";
+import ParametrosForm, { CLAVES_DE_SIMULACION } from "../../../scenario/ParametrosForm";
 import { fromInputs, toInputDate, toInputTime } from "../../../utils/fechas";
 import { zonaLarga } from "../../../utils/zona";
-import { parseNumber } from "../../../utils/format";
 
 const SEMANA_MS = 7 * 24 * 3600 * 1000;
 
@@ -24,10 +25,13 @@ export default function ConfigurarSimulacionModal({ parametrosBase, aeropuertos,
   const inicioMs = fromInputs(fechaI, horaI);
   const finMs = inicioMs != null ? inicioMs + SEMANA_MS : null;
 
+  const errores = parametros ? validarParametros(parametros, CLAVES_DE_SIMULACION) : {};
+
   const iniciar = () => {
     if (inicioMs == null) return setError("Elige la fecha y hora de inicio.");
     if (!parametros) return setError("Aún no se cargan los parámetros.");
     if (!parametros.codOrigenes?.length) return setError("Elige al menos una sede.");
+    if (Object.keys(errores).length) return setError("Hay parámetros por corregir.");
     setError(null);
     onIniciar({ inicioMs, finMs, multiplicador, salto, parametros });
   };
@@ -52,13 +56,11 @@ export default function ConfigurarSimulacionModal({ parametrosBase, aeropuertos,
 
           <span className="sidebar-subtitle">Configuración temporal</span>
           <label>Multiplicador temporal (segundos simulados por segundo real)</label>
-          <RangeSelector min={120} max={180} step={30} value={multiplicador}
-            onChange={(n) => { const v = parseNumber(n); setMultiplicador(v); setSalto(saltoPara(v)); }} />
+          <Deslizador etiqueta="Multiplicador temporal" min={120} max={180} step={30} value={multiplicador} onChange={(v) => { setMultiplicador(v); setSalto(saltoPara(v)); }} />
           <label>Salto del algoritmo (minutos reales por bloque)</label>
-          <RangeSelector min={1.5} max={2} step={0.25} value={salto}
-            onChange={(n) => { const v = parseNumber(n); setSalto(v); setMultiplicador(multiplicadorPara(v)); }} />
+          <Deslizador etiqueta="Salto del algoritmo" min={1.5} max={2} step={0.25} unidad="min" value={salto} onChange={(v) => { setSalto(v); setMultiplicador(multiplicadorPara(v)); }} />
 
-          <ParametrosForm value={parametros} onChange={setParametros} aeropuertos={aeropuertos} />
+          <ParametrosForm value={parametros} onChange={setParametros} aeropuertos={aeropuertos} errores={errores} />
 
           {error && <p className="form-error">{error}</p>}
         </div>

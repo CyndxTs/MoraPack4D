@@ -11,14 +11,15 @@ import com.pucp.dp1.grupo4d.morapack.model.entity.UsuarioEntity;
 import com.pucp.dp1.grupo4d.morapack.service.model.UsuarioService;
 import com.pucp.dp1.grupo4d.morapack.util.G4DUtility;
 import org.springframework.stereotype.Component;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.HashMap;
 import java.util.Map;
 
 @Component
 public class UsuarioAdapter {
     private final UsuarioService usuarioService;
-    private final Map<String, Map<String, Cliente>> poolAlgorithm = new HashMap<>();
-    private final Map<String, Map<String, UsuarioEntity>> poolEntity = new HashMap<>();
+    private final Map<String, Map<String, Cliente>> poolAlgorithm = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, UsuarioEntity>> poolEntity = new ConcurrentHashMap<>();
 
     public UsuarioAdapter(UsuarioService usuarioService) {
         this.usuarioService = usuarioService;

@@ -26,4 +26,6 @@ public class PlanDTO implements DTO {
     private Double duracion;
     private Double distancia;
     private List<EventoDTO> eventos;
+    private String estado;          // ACTIVO | EN_BAJA | INACTIVO
+    private String detalleBaja;
 }

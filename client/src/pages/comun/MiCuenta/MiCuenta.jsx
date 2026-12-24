@@ -4,12 +4,14 @@ import { ETIQUETA_ROL } from "../../../auth/session";
 import * as api from "../../../api/auth";
 import { useNotify } from "../../../notifications/NotificationContext";
 import { Campo, SelectPais } from "../../../auth/modal/Campo";
+import EliminarCuenta from "./EliminarCuenta";
+import { Confirmacion } from "../../../components/Gestion/Gestion";
 import "../../../auth/modal/authModal.scss";
 import "./miCuenta.scss";
 
 // Datos personales y contraseña. Con contraseña se exige la actual; una cuenta de Google puede crear una sin ella.
 export default function MiCuenta() {
-  const { usuario, actualizarUsuario } = useAuth();
+  const { usuario, actualizarUsuario, codigoDemo } = useAuth();
   const notify = useNotify();
   const [cuenta, setCuenta] = useState(usuario);
   const [paises, setPaises] = useState([]);
@@ -19,6 +21,7 @@ export default function MiCuenta() {
   const [guardando, setGuardando] = useState(null);
   const [errorPerfil, setErrorPerfil] = useState(null);
   const [errorClave, setErrorClave] = useState(null);
+  const [confirmarClave, setConfirmarClave] = useState(false);
 
   useEffect(() => {
     api.obtenerMiCuenta().then((r) => {
@@ -48,10 +51,16 @@ export default function MiCuenta() {
     }
   };
 
-  const guardarClave = async (e) => {
+  // Primero se valida y se pide confirmación; el cambio va al confirmar
+  const pedirCambioDeClave = (e) => {
     e.preventDefault();
     setErrorClave(null);
     if (clave.contrasenia !== clave.confirmacion) { setErrorClave("Las contraseñas no coinciden."); return; }
+    setConfirmarClave(true);
+  };
+
+  const guardarClave = async () => {
+    setConfirmarClave(false);
     setGuardando("clave");
     try {
       const r = await api.cambiarContrasenia(tieneContrasenia ? clave : { ...clave, contraseniaActual: null });
@@ -78,6 +87,14 @@ export default function MiCuenta() {
         </div>
       </header>
 
+      {codigoDemo ? (
+        <section className="mi-cuenta__tarjeta mi-cuenta__demo">
+          <h2>Cuenta demo</h2>
+          <p>Estás usando la demo <strong>{codigoDemo}</strong>. Los datos de esta cuenta son de todos los visitantes, así que no se pueden cambiar.</p>
+          <p>Los pedidos y eventos que guardes solo se ven en este navegador y se borran cuando la demo queda sin uso o el servidor se reinicia. Para enviar pedidos de verdad, cierra sesión y crea tu propia cuenta.</p>
+        </section>
+      ) : (
+      <>
       <div className="mi-cuenta__grid">
         <form className="mi-cuenta__tarjeta" onSubmit={guardarPerfil} noValidate>
           <h2>Datos personales</h2>
@@ -93,7 +110,7 @@ export default function MiCuenta() {
           </button>
         </form>
 
-        <form className="mi-cuenta__tarjeta" onSubmit={guardarClave} noValidate>
+        <form className="mi-cuenta__tarjeta" onSubmit={pedirCambioDeClave} noValidate>
           <h2>{tieneContrasenia ? "Cambiar contraseña" : "Crear contraseña"}</h2>
           {!tieneContrasenia && <p className="mi-cuenta__nota">Tu cuenta usa Google. Crea una contraseña para ingresar también con tu correo.</p>}
           {tieneContrasenia && (
@@ -105,9 +122,21 @@ export default function MiCuenta() {
           <button type="submit" className="auth-primario" disabled={guardando === "clave" || clave.contrasenia.length < 8 || !clave.confirmacion || (tieneContrasenia && !clave.contraseniaActual)}>
             {guardando === "clave" ? "Guardando..." : tieneContrasenia ? "Cambiar contraseña" : "Crear contraseña"}
           </button>
-          {tieneContrasenia && <p className="mi-cuenta__nota">Al cambiarla se cierran tus sesiones en otros dispositivos.</p>}
         </form>
       </div>
+      {confirmarClave && (
+        <Confirmacion
+          titulo={tieneContrasenia ? "Cambiar contraseña" : "Crear contraseña"}
+          accion={tieneContrasenia ? "Cambiar contraseña" : "Crear contraseña"}
+          mensaje={tieneContrasenia
+            ? "Se cerrará tu sesión en todos los demás dispositivos. En este sigues conectado."
+            : "Desde ahora también podrás ingresar con tu correo y esta contraseña. Se cerrará tu sesión en todos los demás dispositivos."}
+          onCerrar={() => setConfirmarClave(false)}
+          onConfirmar={guardarClave} />
+      )}
+      {cuenta.tipoUsuario === "CLIENTE" && <EliminarCuenta cuenta={cuenta} onCambio={(u) => { setCuenta(u); actualizarUsuario(u); }} />}
+      </>
+      )}
     </div>
   );
 }

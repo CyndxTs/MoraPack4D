@@ -6,6 +6,16 @@
 
 package com.pucp.dp1.grupo4d.morapack.algorithm;
 
+import com.pucp.dp1.grupo4d.morapack.service.model.EstadoAeropuerto;
+import com.pucp.dp1.grupo4d.morapack.model.enumeration.EstadoCatalogo;
+import com.pucp.dp1.grupo4d.morapack.model.entity.RegistroEntity;
+import com.pucp.dp1.grupo4d.morapack.model.entity.EventoEntity;
+import com.pucp.dp1.grupo4d.morapack.service.model.RegistroService;
+import com.pucp.dp1.grupo4d.morapack.service.model.EventoService;
+import com.pucp.dp1.grupo4d.morapack.adapter.RegistroAdapter;
+import com.pucp.dp1.grupo4d.morapack.adapter.EventoAdapter;
+import com.pucp.dp1.grupo4d.morapack.model.algorithm.Aeropuerto;
+import com.pucp.dp1.grupo4d.morapack.util.Espacio;
 import com.pucp.dp1.grupo4d.morapack.adapter.*;
 import com.pucp.dp1.grupo4d.morapack.model.algorithm.*;
 import com.pucp.dp1.grupo4d.morapack.model.entity.*;
@@ -25,6 +35,11 @@ public class Problematica {
     public Double probabilidadDeReplanificacion;
     public Double factorDeLejania;
     public String tipoEscenario;
+    public String espacio = Espacio.REAL;
+    // Generación del pedido que se está enrutando: decide si un cierre ya anunciado le afecta (ver VentanaCierre)
+    public LocalDateTime generacionEnCurso;
+    // Simulación: cambios de sede que aún no se aplican (los aplica su propio reloj)
+    public List<CambioDeSede> cambiosDeSede = new ArrayList<>();
     public LocalDateTime inicioDePlanificacion;
     public LocalDateTime finDePlanificacion;
     public LocalDateTime umbralDeReplanificacion;
@@ -37,6 +52,9 @@ public class Problematica {
     public List<Pedido> pedidos;
     public Set<Vuelo> vuelos;
     public Set<Ruta> rutas;
+
+    // 'designa' true = el aeropuerto pasa a ser sede; false = deja de serlo
+    public record CambioDeSede(String codAeropuerto, LocalDateTime desde, boolean designa) {}
 
     public Problematica() {
         this.puntosDeReplanificacion = new ArrayList<>();
@@ -79,6 +97,8 @@ public class Problematica {
         problematica.probabilidadDeReplanificacion = this.probabilidadDeReplanificacion;
         problematica.factorDeLejania = this.factorDeLejania;
         problematica.tipoEscenario = this.tipoEscenario;
+        problematica.espacio = this.espacio;
+        problematica.cambiosDeSede = this.cambiosDeSede;
         problematica.inicioDePlanificacion = this.inicioDePlanificacion;
         problematica.finDePlanificacion = this.finDePlanificacion;
         problematica.umbralDeReplanificacion = this.umbralDeReplanificacion;
@@ -103,6 +123,8 @@ public class Problematica {
         this.probabilidadDeReplanificacion = problematica.probabilidadDeReplanificacion;
         this.factorDeLejania = problematica.factorDeLejania;
         this.tipoEscenario = problematica.tipoEscenario;
+        this.espacio = problematica.espacio;
+        this.cambiosDeSede = problematica.cambiosDeSede;
         this.inicioDePlanificacion = problematica.inicioDePlanificacion;
         this.finDePlanificacion = problematica.finDePlanificacion;
         this.umbralDeReplanificacion = problematica.umbralDeReplanificacion;
@@ -117,12 +139,23 @@ public class Problematica {
         this.vuelos = new HashSet<>(problematica.vuelos);
     }
 
-    public void cargarAeropuertos(AeropuertoService aeropuertoService, AeropuertoAdapter aeropuertoAdapter) {
+    // 'estados': situación de cada aeropuerto en este espacio y escenario (abierto o cerrado, sede, cambios programados)
+    public void cargarAeropuertos(AeropuertoService aeropuertoService, AeropuertoAdapter aeropuertoAdapter, RegistroService registroService, RegistroAdapter registroAdapter, Map<String, EstadoAeropuerto> estados) {
         G4DUtility.Logger.logln(">> Cargando aeropuertos..");
-        List<AeropuertoEntity> aeropuertosEntity = aeropuertoService.findAll();
-        aeropuertosEntity.forEach(entity -> {
-            // La simulación arranca con los almacenes vacíos: los registros guardados en BD son de la operación
-            Aeropuerto aeropuerto = aeropuertoAdapter.toAlgorithm(idTransaccion, entity, !"SIMULACION".equals(this.tipoEscenario));
+        boolean esSimulacion = "SIMULACION".equals(this.tipoEscenario);
+        Map<String, Aeropuerto> porCodigo = new HashMap<>();
+        for (AeropuertoEntity entity : aeropuertoService.findAll()) {
+            Aeropuerto aeropuerto = aeropuertoAdapter.toAlgorithm(idTransaccion, entity);
+            EstadoAeropuerto estado = estados.get(aeropuerto.getCodigo());
+            if (estado != null) {
+                aeropuerto.setCierres(estado.getCierres());
+                if (esSimulacion) {
+                    cambiosDeSede.addAll(estado.getCambiosDeSede());
+                } else estado.getCambiosDeSede().forEach(c -> {
+                    if (c.designa()) aeropuerto.setInicioDeDesignacion(c.desde());
+                    else aeropuerto.setFinDeDespacho(c.desde());
+                });
+            }
             if (this.origenes.containsKey(aeropuerto.getCodigo())) {
                 aeropuerto.setEsSede(true);
                 origenes.put(aeropuerto.getCodigo(), aeropuerto);
@@ -130,26 +163,42 @@ public class Problematica {
                 aeropuerto.setEsSede(false);
                 destinos.add(aeropuerto);
             }
-        });
+            porCodigo.put(aeropuerto.getCodigo(), aeropuerto);
+        }
+        origenes.values().removeIf(Objects::isNull); // sedes pedidas que ya no existen
+        cambiosDeSede.sort(Comparator.comparing(CambioDeSede::desde));
+        // La simulación arranca con los almacenes vacíos: los registros guardados en BD son de la operación de cada espacio
+        if (!esSimulacion) {
+            for (RegistroEntity registro : registroService.findVigentesDeOperacion(this.espacio, this.inicioDePlanificacion)) {
+                Aeropuerto aeropuerto = porCodigo.get(registro.getAeropuerto().getCodigo());
+                if (aeropuerto != null) aeropuerto.getRegistros().add(registroAdapter.toAlgorithm(idTransaccion, registro));
+            }
+        }
         G4DUtility.Logger.logf("[:] AEROPUERTOS CARGADOS! | '%d' origenes! & '%d' destinos!%n", origenes.size(), destinos.size());
     }
 
-    public void cargarPlanes(PlanService planService, PlanAdapter planAdapter) {
+    public void cargarPlanes(PlanService planService, PlanAdapter planAdapter, EventoService eventoService, EventoAdapter eventoAdapter) {
         G4DUtility.Logger.logln(">> Cargando planes..");
-        List<PlanEntity> planesEntity = planService.findAllConEventos(); // una sola consulta (sin N+1 de eventos)
-        int cantEventos = 0;
-        for (PlanEntity entity : planesEntity) {
+        Map<String, Plan> porCodigo = new HashMap<>();
+        for (PlanEntity entity : planService.findAllConAeropuertos()) {
             Plan plan = planAdapter.toAlgorithm(idTransaccion, entity);
-            plan.getEventos().removeIf(e -> !Objects.equals(e.getTipoEscenario(), this.tipoEscenario));
-            cantEventos += plan.getEventos().size();
-            planes.add(plan);
+            porCodigo.put(plan.getCodigo(), plan);
+            // Un plan EN_BAJA conserva los vuelos que ya llevan carga, pero no recibe carga nueva
+            if (entity.getEstado() == EstadoCatalogo.ACTIVO) planes.add(plan);
+        }
+        int cantEventos = 0;
+        for (EventoEntity entity : eventoService.findVigentes(this.tipoEscenario, this.espacio)) {
+            Plan plan = porCodigo.get(entity.getPlan().getCodigo());
+            if (plan == null) continue;
+            plan.getEventos().add(eventoAdapter.toAlgorithm(idTransaccion, entity));
+            cantEventos++;
         }
         G4DUtility.Logger.logf("[:] PLANES DE VUELO CARGADOS! | '%d' planes! & '%d' eventos!%n", planes.size(), cantEventos);
     }
 
     public void cargarClientes(UsuarioService usuarioService, UsuarioAdapter usuarioAdapter) {
         G4DUtility.Logger.logln(">> Cargando clientes..");
-        List<UsuarioEntity> clientesEntity = usuarioService.findAllClientesInRangeByScenario(this.inicioDePlanificacion, this.finDePlanificacion, this.tipoEscenario, new ArrayList<>(this.origenes.keySet()));
+        List<UsuarioEntity> clientesEntity = usuarioService.findAllClientesInRangeByScenario(this.espacio, this.inicioDePlanificacion, this.finDePlanificacion, this.tipoEscenario, new ArrayList<>(this.origenes.keySet()));
         clientesEntity.forEach(entity -> {
             if(clientes.stream().noneMatch(c -> c.getCodigo().equals(entity.getCodigo()))) {
                 Cliente cliente = usuarioAdapter.toAlgorithm(idTransaccion, entity);
@@ -161,11 +210,12 @@ public class Problematica {
 
     public void cargarPedidos(PedidoService pedidoService, PedidoAdapter pedidoAdapter) {
         G4DUtility.Logger.logln(">> Cargando pedidos..");
-        List<PedidoEntity> pedidosEntity = pedidoService.findAllInRangeByScenario(this.inicioDePlanificacion, this.finDePlanificacion, this.tipoEscenario, new ArrayList<>(this.origenes.keySet()));
+        List<PedidoEntity> pedidosEntity = pedidoService.findAllInRangeByScenario(this.espacio, this.inicioDePlanificacion, this.finDePlanificacion, this.tipoEscenario, new ArrayList<>(this.origenes.keySet()));
         Set<String> codigosCargados = new HashSet<>();
         pedidos.forEach(p -> codigosCargados.add(p.getCodigo()));
         this.reintentarNoAtendidos();
         pedidosEntity.forEach(entity -> {
+            if (this.esperaDesignacion(entity)) return;
             if(codigosCargados.add(entity.getCodigo())) {
                 Pedido pedido = pedidoAdapter.toAlgorithm(idTransaccion, entity);
                 if (pedido.getFechaHoraProcesamiento() == null) {
@@ -176,6 +226,13 @@ public class Problematica {
         });
         int cantAtendidos = pedidos.stream().filter(Pedido::getFueAtendido).toList().size();
         G4DUtility.Logger.logf("[:] PEDIDOS CARGADOS! | '%d' por atender! & '%d' ya atendidos!%n", pedidos.size() - cantAtendidos, cantAtendidos);
+    }
+
+    // Pedido nuevo hacia un aeropuerto que ya está pasando a ser sede: no se planifica, se entregará al instante cuando lo sea
+    private boolean esperaDesignacion(PedidoEntity pedido) {
+        if (Boolean.TRUE.equals(pedido.getFueAtendido())) return false;
+        Aeropuerto destino = destinos.stream().filter(a -> a.getCodigo().equals(pedido.getDestino().getCodigo())).findFirst().orElse(null);
+        return destino != null && destino.getInicioDeDesignacion() != null && !pedido.getFechaHoraGeneracion().isBefore(destino.getInicioDeDesignacion());
     }
 
     // Pedidos que quedaron sin atender en un bloque anterior: se reintentan desde el umbral actual
@@ -194,7 +251,11 @@ public class Problematica {
 
     public void cargarFotoDePedidos(PedidoService pedidoService, PedidoAdapter pedidoAdapter, LocalDateTime inicio, LocalDateTime fin) {
         G4DUtility.Logger.logln(">> Cargando pedidos de la simulación (foto fija)..");
-        List<PedidoEntity> pedidosEntity = pedidoService.findAllInRangeByScenario(inicio, fin, this.tipoEscenario, new ArrayList<>(this.origenes.keySet()));
+        // Los pedidos a una sede se entregan al instante y no entran; si una sede dejará de serlo, los suyos sí se cargan
+        List<String> sedesFijas = new ArrayList<>(this.origenes.keySet());
+        cambiosDeSede.stream().filter(c -> !c.designa()).forEach(c -> sedesFijas.remove(c.codAeropuerto()));
+        if (sedesFijas.isEmpty()) sedesFijas.add("-");
+        List<PedidoEntity> pedidosEntity = pedidoService.findAllInRangeByScenario(this.espacio, inicio, fin, this.tipoEscenario, sedesFijas);
         pedidosEntity.forEach(entity -> pedidosPorLiberar.add(pedidoAdapter.toAlgorithm(idTransaccion, entity)));
         pedidosPorLiberar.sort(Comparator.comparing(Pedido::getFechaHoraGeneracion));
         G4DUtility.Logger.logf("[:] FOTO DE PEDIDOS CARGADA! | '%d' pedidos en el rango de la simulación%n", pedidosPorLiberar.size());
@@ -206,6 +267,7 @@ public class Problematica {
         int liberados = 0;
         while (!pedidosPorLiberar.isEmpty() && !pedidosPorLiberar.getFirst().getFechaHoraGeneracion().isAfter(this.finDePlanificacion)) {
             Pedido pedido = pedidosPorLiberar.removeFirst();
+            if (Boolean.TRUE.equals(pedido.getDestino().getEsSede())) continue; // entrega al instante en la sede
             if (pedido.getFechaHoraProcesamiento() == null) pedido.setFechaHoraProcesamiento(pedido.getFechaHoraGeneracion());
             pedidos.add(pedido);
             liberados++;
@@ -213,9 +275,43 @@ public class Problematica {
         G4DUtility.Logger.logf("[:] PEDIDOS DEL BLOQUE! | '%d' nuevos, '%d' en RAM, '%d' por llegar%n", liberados, pedidos.size(), pedidosPorLiberar.size());
     }
 
+    // Aplica los cambios de sede cuya hora simulada ya llegó y que no afectan a lotes en camino; los demás esperan al
+    // siguiente bloque. Mientras espera, la sede saliente no despacha y la entrante no se usa como escala.
+    public void aplicarCambiosDeSede(LocalDateTime instante) {
+        if (cambiosDeSede.isEmpty()) return;
+        List<CambioDeSede> pendientes = new ArrayList<>();
+        for (CambioDeSede cambio : cambiosDeSede) {
+            boolean enEspera = pendientes.stream().anyMatch(c -> c.codAeropuerto().equals(cambio.codAeropuerto()));
+            Aeropuerto aeropuerto = origenes.containsKey(cambio.codAeropuerto()) ? origenes.get(cambio.codAeropuerto())
+                    : destinos.stream().filter(a -> a.getCodigo().equals(cambio.codAeropuerto())).findFirst().orElse(null);
+            if (aeropuerto == null) continue;
+            if (enEspera || cambio.desde().isAfter(instante)) { pendientes.add(cambio); continue; }
+            if (cambio.designa()) aeropuerto.setInicioDeDesignacion(cambio.desde()); else aeropuerto.setFinDeDespacho(cambio.desde());
+            boolean enUso = cambio.designa()
+                    ? aeropuerto.getRegistros().stream().anyMatch(r -> r.getSigueVigente() && r.getFechaHoraEgreso().isAfter(instante))
+                    : pedidos.stream().filter(Pedido::getFueAtendido).map(Pedido::obtenerSegementacionVigente).filter(Objects::nonNull)
+                             .flatMap(s -> s.getLotesPorRuta().keySet().stream()).anyMatch(r -> r.getOrigen().equals(aeropuerto) && r.getFechaHoraLlegada().isAfter(instante));
+            if (enUso || (!cambio.designa() && origenes.size() <= 1)) { pendientes.add(cambio); continue; }
+            if (cambio.designa()) {
+                destinos.remove(aeropuerto);
+                origenes.put(aeropuerto.getCodigo(), aeropuerto);
+                aeropuerto.setEsSede(true);
+                aeropuerto.setInicioDeDesignacion(null);
+                pedidos.removeIf(p -> !p.getFueAtendido() && p.getDestino().equals(aeropuerto)); // ahora se entregan al instante
+            } else {
+                origenes.remove(aeropuerto.getCodigo());
+                destinos.add(aeropuerto);
+                aeropuerto.setEsSede(false);
+                aeropuerto.setFinDeDespacho(null);
+            }
+            System.out.printf("[*] SIMULACIÓN: '%s' %s%n", aeropuerto.getCodigo(), cambio.designa() ? "ahora es sede" : "dejó de ser sede");
+        }
+        cambiosDeSede = pendientes;
+    }
+
     public void cargarVuelos(VueloService vueloService, VueloAdapter vueloAdapter) {
         G4DUtility.Logger.logln(">> Cargando vuelos..");
-        List<VueloEntity> vuelosEntity = vueloService.findAllInRangeByScenario(this.inicioDePlanificacion, this.finDePlanificacion, this.tipoEscenario, new ArrayList<>(this.origenes.keySet()));
+        List<VueloEntity> vuelosEntity = vueloService.findAllInRangeByScenario(this.espacio, this.inicioDePlanificacion, this.finDePlanificacion, this.tipoEscenario, new ArrayList<>(this.origenes.keySet()));
         vuelosEntity.forEach(entity -> {
             Vuelo vuelo = vueloAdapter.toAlgorithm(idTransaccion, entity);
             vuelos.add(vuelo);
@@ -225,7 +321,7 @@ public class Problematica {
 
     public void cargarRutas(RutaService rutaService, RutaAdapter rutaAdapter) {
         G4DUtility.Logger.logln(">> Cargando rutas..");
-        List<RutaEntity> rutasEntity = rutaService.findAllInRangeByScenario(this.inicioDePlanificacion, this.finDePlanificacion, this.tipoEscenario, new ArrayList<>(this.origenes.keySet()));
+        List<RutaEntity> rutasEntity = rutaService.findAllInRangeByScenario(this.espacio, this.inicioDePlanificacion, this.finDePlanificacion, this.tipoEscenario, new ArrayList<>(this.origenes.keySet()));
         rutasEntity.forEach(entity -> {
             Ruta ruta = rutaAdapter.toAlgorithm(idTransaccion, entity);
             rutas.add(ruta);

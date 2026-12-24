@@ -12,4 +12,5 @@ import lombok.Data;
 public class SignInRequest {
     private String correo;
     private String contrasenia;
+    private String codigoDemo;   // espacio demo que ya tenía este navegador (solo cuentas demo)
 }

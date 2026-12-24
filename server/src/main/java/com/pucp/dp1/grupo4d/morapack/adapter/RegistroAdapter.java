@@ -10,6 +10,7 @@ import com.pucp.dp1.grupo4d.morapack.model.algorithm.Registro;
 import com.pucp.dp1.grupo4d.morapack.model.entity.RegistroEntity;
 import com.pucp.dp1.grupo4d.morapack.service.model.RegistroService;
 import org.springframework.stereotype.Component;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -17,8 +18,8 @@ import java.util.Map;
 public class RegistroAdapter {
     private final RegistroService registroService;
     private final LoteAdapter loteAdapter;
-    private final Map<String, Map<String, Registro>> poolAlgorithm = new HashMap<>();
-    private final Map<String, Map<String, RegistroEntity>> poolEntity = new HashMap<>();
+    private final Map<String, Map<String, Registro>> poolAlgorithm = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, RegistroEntity>> poolEntity = new ConcurrentHashMap<>();
 
     public RegistroAdapter(RegistroService registroService, LoteAdapter loteAdapter) {
         this.registroService = registroService;

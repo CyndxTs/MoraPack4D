@@ -3,7 +3,12 @@
 --  - Sin schema fijo: se ejecuta sobre la BD indicada en la URL JDBC (local o TiDB Cloud).
 --  - Todas las fechas/horas se guardan en UTC. Convención: fh_ = DATETIME, f_ = DATE, h_ = TIME.
 --  - duracion (PLAN, RUTA) se expresa en horas (DOUBLE).
---  - Deshabilitar (borrado lógico): PAIS, AEROPUERTO, PLAN y EVENTO tienen `habilitado`. Un registro deshabilitado
+--  - Espacios: PEDIDO, EVENTO_VUELO y EVENTO_AEROPUERTO llevan `espacio`: 'REAL' o el código de un visitante demo
+--    ('DEMO-XXXXXXXXXX'). Junto con `tipo_escenario` da los cuatro escenarios (operación/simulación, real/demo).
+--    Rutas, vuelos, lotes y registros pertenecen al espacio de su pedido.
+--  - Desactivar: nadie se desactiva al instante. PAIS y PLAN pasan por `estado` ACTIVO -> EN_BAJA -> INACTIVO,
+--    AEROPUERTO se cierra y se abre con EVENTO_AEROPUERTO y USUARIO usa `en_baja`; un proceso del server lo completa.
+--  - Eliminar (borrado lógico): PAIS, AEROPUERTO, PLAN y EVENTO_VUELO tienen `habilitado`. Un registro deshabilitado
 --    desaparece de las vistas y deja libre su identificador: su unicidad se valida sobre una columna generada que
 --    vale NULL cuando está deshabilitado (los NULL no chocan en un índice único). USUARIO usa estado = 'DISABLED' y
 --    PEDIDO estado = 'CANCELADO'.
@@ -18,6 +23,10 @@ DROP TABLE IF EXISTS `PEDIDO`;
 DROP TABLE IF EXISTS `RUTA`;
 DROP TABLE IF EXISTS `VUELO`;
 DROP TABLE IF EXISTS `EVENTO`;
+DROP TABLE IF EXISTS `EVENTO_VUELO`;
+DROP TABLE IF EXISTS `EVENTO_AEROPUERTO`;
+DROP TABLE IF EXISTS `RESUMEN_PLAN`;
+DROP TABLE IF EXISTS `VISITA_DEMO`;
 DROP TABLE IF EXISTS `PLAN`;
 DROP TABLE IF EXISTS `AEROPUERTO`;
 DROP TABLE IF EXISTS `VERIFICACION_CORREO`;
@@ -48,6 +57,7 @@ CREATE TABLE `PAIS` (
   `nombre` VARCHAR(30) NOT NULL,
   `huso_horario` INT NOT NULL,
   `id_continente` INT UNSIGNED NOT NULL,
+  `estado` ENUM('ACTIVO', 'EN_BAJA', 'INACTIVO') NOT NULL DEFAULT 'ACTIVO',
   `habilitado` TINYINT(1) NOT NULL DEFAULT 1,
   `nombre_activo` VARCHAR(30) GENERATED ALWAYS AS (IF(`habilitado` = 1, `nombre`, NULL)) STORED,
   PRIMARY KEY (`id`),
@@ -63,6 +73,10 @@ CREATE TABLE `PAIS` (
 --                 Al cambiar de rol se reasigna con el siguiente código libre del rol destino.
 --  - contrasenia: NULL si la cuenta se creó con Google y aún no definió una contraseña.
 --  - apellidos  : opcional (se completa en "Mi cuenta").
+--  - es_demo    : cuentas de demostración (@morapack4d.com). Cada visitante trabaja en su propio espacio.
+--  - en_baja    : baja solicitada; se completa cuando terminan sus pedidos o tareas.
+--  - fh_eliminacion: solo si el cliente pidió eliminar su cuenta (7 días para reactivarla).
+--  - eliminado  : cuenta ya anonimizada (se conserva la fila por sus pedidos).
 -- -----------------------------------------------------
 CREATE TABLE `USUARIO` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -74,6 +88,12 @@ CREATE TABLE `USUARIO` (
   `contrasenia` VARCHAR(255) NULL DEFAULT NULL,
   `estado` ENUM('ONLINE', 'OFFLINE', 'DISABLED') NOT NULL DEFAULT 'OFFLINE',
   `id_pais` INT UNSIGNED NOT NULL,
+  `es_demo` TINYINT(1) NOT NULL DEFAULT 0,
+  `en_baja` TINYINT(1) NOT NULL DEFAULT 0,
+  `fh_eliminacion` DATETIME NULL DEFAULT NULL,
+  `eliminado` TINYINT(1) NOT NULL DEFAULT 0,
+  `intentos_fallidos` INT NOT NULL DEFAULT 0,
+  `fh_bloqueo` DATETIME NULL DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE INDEX `UK_USUARIO_CODIGO` (`codigo`),
   UNIQUE INDEX `UK_USUARIO_CORREO` (`correo`),
@@ -85,12 +105,14 @@ CREATE TABLE `USUARIO` (
 -- -----------------------------------------------------
 -- SESION (una por dispositivo; dura 12 h desde el inicio de sesión, no se extiende)
 --  - Solo se guarda el hash SHA-256 del token de refresco.
+--  - espacio: 'REAL' o el código del visitante demo.
 -- -----------------------------------------------------
 CREATE TABLE `SESION` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `id_usuario` INT UNSIGNED NOT NULL,
   `hash_token` CHAR(64) NOT NULL,
   `dispositivo` VARCHAR(255) NULL DEFAULT NULL,
+  `espacio` VARCHAR(20) NOT NULL DEFAULT 'REAL',
   `fh_inicio` DATETIME NOT NULL,
   `fh_expiracion` DATETIME NOT NULL,
   `fh_revocacion` DATETIME NULL DEFAULT NULL,
@@ -98,19 +120,40 @@ CREATE TABLE `SESION` (
   UNIQUE INDEX `UK_SESION_HASH` (`hash_token`),
   INDEX `IDX_SESION_USUARIO` (`id_usuario`),
   INDEX `IDX_SESION_EXPIRACION` (`fh_expiracion`),
+  INDEX `IDX_SESION_ESPACIO` (`espacio`),
   CONSTRAINT `FK_SESION_USUARIO` FOREIGN KEY (`id_usuario`) REFERENCES `USUARIO` (`id`) ON DELETE CASCADE
+);
+
+-- -----------------------------------------------------
+-- VISITA_DEMO (un navegador que entró a la demo; su código es el `espacio` de sus datos)
+--  - fh_liberacion : desde cuándo no tiene sesiones ni procesos (desde ahí corre el tiempo para borrarla).
+--  - fh_eliminacion: cuándo se borraron sus datos. La fila queda como rastro de la visita.
+-- -----------------------------------------------------
+CREATE TABLE `VISITA_DEMO` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `codigo` VARCHAR(20) NOT NULL,
+  `roles` VARCHAR(60) NOT NULL,
+  `dispositivo` VARCHAR(255) NULL DEFAULT NULL,
+  `fh_inicio` DATETIME NOT NULL,
+  `fh_ultimo_acceso` DATETIME NOT NULL,
+  `fh_liberacion` DATETIME NULL DEFAULT NULL,
+  `fh_eliminacion` DATETIME NULL DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `UK_VISITA_DEMO_CODIGO` (`codigo`),
+  INDEX `IDX_VISITA_DEMO_ELIMINACION` (`fh_eliminacion`)
 );
 
 -- -----------------------------------------------------
 -- VERIFICACION_CORREO (códigos de 6 dígitos enviados por correo)
 --  - REGISTRO  : guarda los datos del registro pendiente (el USUARIO se crea solo con el código correcto).
 --  - RECUPERACION: restablecer contraseña.
+--  - ELIMINACION : confirmar que se elimina una cuenta de Google sin contraseña.
 --  - Solo se guarda el hash del código. Una fila vigente por (correo, proposito).
 -- -----------------------------------------------------
 CREATE TABLE `VERIFICACION_CORREO` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   `correo` VARCHAR(80) NOT NULL,
-  `proposito` ENUM('REGISTRO', 'RECUPERACION') NOT NULL,
+  `proposito` ENUM('REGISTRO', 'RECUPERACION', 'ELIMINACION') NOT NULL,
   `hash_codigo` VARCHAR(255) NOT NULL,
   `nombres` VARCHAR(60) NULL DEFAULT NULL,
   `apellidos` VARCHAR(60) NULL DEFAULT NULL,
@@ -126,6 +169,7 @@ CREATE TABLE `VERIFICACION_CORREO` (
 
 -- -----------------------------------------------------
 -- AEROPUERTO
+--  - abierto / es_sede: estado vigente en el espacio REAL. Solo los cambia un EVENTO_AEROPUERTO ya aplicado.
 -- -----------------------------------------------------
 CREATE TABLE `AEROPUERTO` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -138,6 +182,7 @@ CREATE TABLE `AEROPUERTO` (
   `longitud_dms` VARCHAR(20) NOT NULL,
   `longitud_dec` DOUBLE NOT NULL,
   `es_sede` TINYINT(1) NOT NULL DEFAULT 0,
+  `abierto` TINYINT(1) NOT NULL DEFAULT 1,
   `id_pais` INT UNSIGNED NOT NULL,
   `habilitado` TINYINT(1) NOT NULL DEFAULT 1,
   `codigo_activo` VARCHAR(4) GENERATED ALWAYS AS (IF(`habilitado` = 1, `codigo`, NULL)) STORED,
@@ -156,6 +201,8 @@ CREATE TABLE `AEROPUERTO` (
 --  - SIMULACION: id_cliente NULL; el cliente se identifica por cod_cliente_simulado y se genera en RAM.
 --  - estado    : ACTIVO | CANCELADO (por el cliente, antes de que salga su primer vuelo)
 --                | CANCELADO_POR_ERROR (no se pudo atender/reatender dentro de su plazo)
+--  - cancelacion_solicitada: el cliente canceló mientras corría el algoritmo; se aplica al terminar.
+--  - fh_salida / fh_llegada: se copian del plan cuando se borra el detalle (rutas, lotes y registros) del pedido.
 -- -----------------------------------------------------
 CREATE TABLE `PEDIDO` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -167,12 +214,17 @@ CREATE TABLE `PEDIDO` (
   `fue_atendido` TINYINT(1) NOT NULL DEFAULT 0,
   `estado` ENUM('ACTIVO', 'CANCELADO', 'CANCELADO_POR_ERROR') NOT NULL DEFAULT 'ACTIVO',
   `tipo_escenario` ENUM('OPERACION', 'SIMULACION') NOT NULL DEFAULT 'SIMULACION',
+  `espacio` VARCHAR(20) NOT NULL DEFAULT 'REAL',
+  `cancelacion_solicitada` TINYINT(1) NOT NULL DEFAULT 0,
+  `fh_cancelacion` DATETIME NULL DEFAULT NULL,
+  `fh_salida` DATETIME NULL DEFAULT NULL,
+  `fh_llegada` DATETIME NULL DEFAULT NULL,
   `cod_cliente_simulado` VARCHAR(20) NULL DEFAULT NULL,
   `id_cliente` INT UNSIGNED NULL DEFAULT NULL,
   `id_aeropuerto_destino` INT UNSIGNED NOT NULL,
   PRIMARY KEY (`id`),
-  UNIQUE INDEX `UK_PEDIDO_CODIGO_TIPO_ESCENARIO` (`codigo`, `tipo_escenario`),
-  INDEX `IDX_PEDIDO_ESCENARIO_GENERACION` (`tipo_escenario`, `estado`, `fh_generacion`),
+  UNIQUE INDEX `UK_PEDIDO_CODIGO_ESCENARIO_ESPACIO` (`codigo`, `tipo_escenario`, `espacio`),
+  INDEX `IDX_PEDIDO_ESPACIO_ESCENARIO_GENERACION` (`espacio`, `tipo_escenario`, `estado`, `fh_generacion`),
   INDEX `IDX_PEDIDO_CLIENTE` (`id_cliente`),
   INDEX `IDX_PEDIDO_DESTINO` (`id_aeropuerto_destino`),
   CONSTRAINT `FK_PEDIDO_CLIENTE` FOREIGN KEY (`id_cliente`) REFERENCES `USUARIO` (`id`),
@@ -261,6 +313,7 @@ CREATE TABLE `REGISTRO` (
 
 -- -----------------------------------------------------
 -- PLAN (plantilla de vuelo diario; horas en UTC)
+--  - estado EN_BAJA: no recibe carga nueva; pasa a INACTIVO cuando aterriza su último vuelo con carga.
 -- -----------------------------------------------------
 CREATE TABLE `PLAN` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -272,6 +325,7 @@ CREATE TABLE `PLAN` (
   `h_llegada` TIME NOT NULL,
   `id_aeropuerto_origen` INT UNSIGNED NOT NULL,
   `id_aeropuerto_destino` INT UNSIGNED NOT NULL,
+  `estado` ENUM('ACTIVO', 'EN_BAJA', 'INACTIVO') NOT NULL DEFAULT 'ACTIVO',
   `habilitado` TINYINT(1) NOT NULL DEFAULT 1,
   `codigo_activo` VARCHAR(20) GENERATED ALWAYS AS (IF(`habilitado` = 1, `codigo`, NULL)) STORED,
   PRIMARY KEY (`id`),
@@ -314,12 +368,13 @@ CREATE TABLE `RUTA_POR_VUELO` (
 );
 
 -- -----------------------------------------------------
--- EVENTO (afecta al vuelo de un plan cuya salida/llegada originales son [fh_inicio, fh_fin], en UTC)
+-- EVENTO_VUELO (afecta al vuelo de un plan cuya salida/llegada originales son [fh_inicio, fh_fin], en UTC)
 --  - REPROGRAMACION     : fh_nueva_salida y fh_nueva_llegada obligatorias.
 --  - CANCELACION        : sin datos adicionales.
 --  - REAJUSTE_CAPACIDAD : nueva_capacidad obligatoria.
+--  - anulacion_solicitada: se anuló mientras corría el algoritmo; se aplica al terminar.
 -- -----------------------------------------------------
-CREATE TABLE `EVENTO` (
+CREATE TABLE `EVENTO_VUELO` (
   `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `codigo` VARCHAR(20) NOT NULL,
   `tipo` ENUM('REPROGRAMACION', 'CANCELACION', 'REAJUSTE_CAPACIDAD') NOT NULL DEFAULT 'CANCELACION',
@@ -329,20 +384,66 @@ CREATE TABLE `EVENTO` (
   `fh_nueva_llegada` DATETIME NULL DEFAULT NULL,
   `nueva_capacidad` INT NULL DEFAULT NULL,
   `tipo_escenario` ENUM('OPERACION', 'SIMULACION') NOT NULL DEFAULT 'SIMULACION',
+  `espacio` VARCHAR(20) NOT NULL DEFAULT 'REAL',
+  `anulacion_solicitada` TINYINT(1) NOT NULL DEFAULT 0,
   `id_plan` INT UNSIGNED NOT NULL,
   `habilitado` TINYINT(1) NOT NULL DEFAULT 1,
   `codigo_activo` VARCHAR(20) GENERATED ALWAYS AS (IF(`habilitado` = 1, `codigo`, NULL)) STORED,
   PRIMARY KEY (`id`),
-  UNIQUE INDEX `UK_EVENTO_CODIGO_ACTIVO` (`codigo_activo`),
-  INDEX `IDX_EVENTO_CODIGO` (`codigo`),
-  INDEX `IDX_EVENTO_PLAN` (`id_plan`),
-  INDEX `IDX_EVENTO_ESCENARIO_INICIO` (`tipo_escenario`, `fh_inicio`),
-  CONSTRAINT `FK_EVENTO_PLAN` FOREIGN KEY (`id_plan`) REFERENCES `PLAN` (`id`),
-  CONSTRAINT `CK_EVENTO_TIPO` CHECK (
+  UNIQUE INDEX `UK_EVENTO_VUELO_CODIGO_ACTIVO` (`codigo_activo`),
+  INDEX `IDX_EVENTO_VUELO_CODIGO` (`codigo`),
+  INDEX `IDX_EVENTO_VUELO_PLAN` (`id_plan`),
+  INDEX `IDX_EVENTO_VUELO_ESPACIO_INICIO` (`espacio`, `tipo_escenario`, `fh_inicio`),
+  CONSTRAINT `FK_EVENTO_VUELO_PLAN` FOREIGN KEY (`id_plan`) REFERENCES `PLAN` (`id`),
+  CONSTRAINT `CK_EVENTO_VUELO_TIPO` CHECK (
     (`tipo` = 'CANCELACION') OR
     (`tipo` = 'REPROGRAMACION' AND `fh_nueva_salida` IS NOT NULL AND `fh_nueva_llegada` IS NOT NULL) OR
     (`tipo` = 'REAJUSTE_CAPACIDAD' AND `nueva_capacidad` IS NOT NULL)
   )
+);
+
+-- -----------------------------------------------------
+-- EVENTO_AEROPUERTO (cambios de un aeropuerto; fechas en UTC)
+--  - CIERRE            : deja de recibir envíos. No es temporal: se abre con una REAPERTURA.
+--  - REAPERTURA        : vuelve a recibir envíos.
+--  - DESIGNACION_SEDE  : empieza a despachar pedidos.
+--  - RETIRO_SEDE       : deja de despachar pedidos.
+--  - estado: PROGRAMADO (aún no llega fh_inicio) -> EN_PROCESO (espera a que terminen los envíos ya aceptados)
+--            -> APLICADO | ANULADO. En SIMULACION los aplica cada simulación con su propio reloj: se quedan PROGRAMADO.
+-- -----------------------------------------------------
+CREATE TABLE `EVENTO_AEROPUERTO` (
+  `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `codigo` VARCHAR(20) NOT NULL,
+  `tipo` ENUM('CIERRE', 'REAPERTURA', 'DESIGNACION_SEDE', 'RETIRO_SEDE') NOT NULL,
+  `estado` ENUM('PROGRAMADO', 'EN_PROCESO', 'APLICADO', 'ANULADO') NOT NULL DEFAULT 'PROGRAMADO',
+  `fh_inicio` DATETIME NOT NULL,
+  `fh_registro` DATETIME NOT NULL,
+  `fh_aplicacion` DATETIME NULL DEFAULT NULL,
+  `tipo_escenario` ENUM('OPERACION', 'SIMULACION') NOT NULL DEFAULT 'OPERACION',
+  `espacio` VARCHAR(20) NOT NULL DEFAULT 'REAL',
+  `cod_usuario` VARCHAR(20) NULL DEFAULT NULL,
+  `id_aeropuerto` INT UNSIGNED NOT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE INDEX `UK_EVENTO_AEROPUERTO_CODIGO` (`codigo`),
+  INDEX `IDX_EVENTO_AEROPUERTO_ESPACIO` (`espacio`, `tipo_escenario`, `estado`, `fh_inicio`),
+  INDEX `IDX_EVENTO_AEROPUERTO_AEROPUERTO` (`id_aeropuerto`),
+  CONSTRAINT `FK_EVENTO_AEROPUERTO_AEROPUERTO` FOREIGN KEY (`id_aeropuerto`) REFERENCES `AEROPUERTO` (`id`)
+);
+
+-- -----------------------------------------------------
+-- RESUMEN_PLAN (una fila por replanificación de la operación: historial del Dashboard de Estado)
+-- -----------------------------------------------------
+CREATE TABLE `RESUMEN_PLAN` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `espacio` VARCHAR(20) NOT NULL DEFAULT 'REAL',
+  `fh_planificacion` DATETIME NOT NULL,
+  `utilizacion_temporal` DOUBLE NOT NULL,
+  `desviacion_espacial` DOUBLE NOT NULL,
+  `disposicion_operacional` DOUBLE NOT NULL,
+  `pedidos_atendidos` INT NOT NULL,
+  `pedidos_no_atendidos` INT NOT NULL,
+  PRIMARY KEY (`id`),
+  INDEX `IDX_RESUMEN_PLAN_ESPACIO_FECHA` (`espacio`, `fh_planificacion`)
 );
 
 -- -----------------------------------------------------
@@ -372,26 +473,43 @@ CREATE TABLE `PARAMETROS` (
   -- Automatización y sistema
   --  replanificacion_automatica: interruptor general. Con "al registrar pedidos" y/o "al registrar eventos" la
   --  replanificación se programa para N minutos después del primer registro; con ambos apagados, cada N minutos.
-  `replanificacion_automatica` BOOLEAN NOT NULL DEFAULT FALSE,
-  `replanificar_al_registrar_pedido` BOOLEAN NOT NULL DEFAULT FALSE,
-  `replanificar_al_registrar_evento` BOOLEAN NOT NULL DEFAULT FALSE,
-  `minutos_espera_replanificacion` INT NOT NULL DEFAULT 15,
+  `replanificacion_automatica` BOOLEAN NOT NULL DEFAULT TRUE,
+  `replanificar_al_registrar_pedido` BOOLEAN NOT NULL DEFAULT TRUE,
+  `replanificar_al_registrar_evento` BOOLEAN NOT NULL DEFAULT TRUE,
+  `minutos_espera_replanificacion` INT NOT NULL DEFAULT 10,
   `minutos_umbral_replanificacion` INT NOT NULL DEFAULT 5,
   `purga_automatica` BOOLEAN NOT NULL DEFAULT TRUE,
   `minutos_espera_purga` INT NOT NULL DEFAULT 60,
+  `dias_conservacion` INT NOT NULL DEFAULT 7,
+  -- Alertas de ocupación en %: hasta 'amarillo' es verde y desde 'rojo' es rojo
+  `alerta_almacen_amarillo` INT NOT NULL DEFAULT 50,
+  `alerta_almacen_rojo` INT NOT NULL DEFAULT 85,
+  `alerta_vuelo_amarillo` INT NOT NULL DEFAULT 50,
+  `alerta_vuelo_rojo` INT NOT NULL DEFAULT 85,
   `verificar_salud` BOOLEAN NOT NULL DEFAULT TRUE,
   `max_simulaciones_usuario` INT NOT NULL DEFAULT 3,
-  `max_importaciones_usuario` INT NOT NULL DEFAULT 5,
-  `max_exportaciones_usuario` INT NOT NULL DEFAULT 5,
+  `max_importaciones_usuario` INT NOT NULL DEFAULT 3,
+  `max_exportaciones_usuario` INT NOT NULL DEFAULT 3,
+  `max_fallos_sesion` INT NOT NULL DEFAULT 3,
+  `minutos_bloqueo_sesion` INT NOT NULL DEFAULT 10,
+  -- Demo (máximos de pedidos y eventos: solo los de simulación)
+  `demo_activa` BOOLEAN NOT NULL DEFAULT TRUE,
+  `max_demos` INT NOT NULL DEFAULT 3,
+  `horas_borrar_demo` INT NOT NULL DEFAULT 24,
+  `max_pedidos_demo` INT NOT NULL DEFAULT 1000,
+  `max_eventos_demo` INT NOT NULL DEFAULT 200,
   -- Reglas del servicio
   `precio_producto` DECIMAL(10,2) NOT NULL DEFAULT 69.67,
-  `max_pedidos_en_curso_cliente` INT NOT NULL DEFAULT 10,
+  `max_pedidos_en_curso_cliente` INT NOT NULL DEFAULT 5,
+  `max_productos_pedido` INT NOT NULL DEFAULT 999,
+  `horas_limite_cancelacion` INT NOT NULL DEFAULT 1,
   PRIMARY KEY (`id`),
   CONSTRAINT `CK_PARAMETROS_FILA_UNICA` CHECK (`id` = 1),
-  CONSTRAINT `CK_PARAMETROS_ESPERA` CHECK (`minutos_espera_replanificacion` BETWEEN 10 AND 60),
+  CONSTRAINT `CK_PARAMETROS_ESPERA` CHECK (`minutos_espera_replanificacion` BETWEEN 5 AND 30),
   CONSTRAINT `CK_PARAMETROS_UMBRAL` CHECK (`minutos_umbral_replanificacion` BETWEEN 5 AND 10),
   CONSTRAINT `CK_PARAMETROS_PURGA` CHECK (`minutos_espera_purga` BETWEEN 60 AND 180),
-  CONSTRAINT `CK_PARAMETROS_ESTANCIA` CHECK (`min_horas_estancia` < `max_horas_estancia`)
+  CONSTRAINT `CK_PARAMETROS_ESTANCIA` CHECK (`min_horas_estancia` < `max_horas_estancia`),
+  CONSTRAINT `CK_PARAMETROS_ALERTAS` CHECK (`alerta_almacen_amarillo` + 10 <= `alerta_almacen_rojo` AND `alerta_vuelo_amarillo` + 10 <= `alerta_vuelo_rojo`)
 );
 
 SET FOREIGN_KEY_CHECKS=@OLD_FOREIGN_KEY_CHECKS;

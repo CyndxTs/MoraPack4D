@@ -43,8 +43,8 @@ public class RutaService {
         return rutaRepository.findAll(pageable).getContent();
     }
 
-    public List<RutaEntity> findAllInRangeByScenario(LocalDateTime fechaHoraInicio, LocalDateTime fechaHoraFin, String tipoEscenario, List<String> codOrigenes) {
-        return rutaRepository.findAllInRangeByScenario(fechaHoraInicio, fechaHoraFin, tipoEscenario, codOrigenes);
+    public List<RutaEntity> findAllInRangeByScenario(String espacio, LocalDateTime fechaHoraInicio, LocalDateTime fechaHoraFin, String tipoEscenario, List<String> codOrigenes) {
+        return rutaRepository.findAllInRangeByScenario(espacio, fechaHoraInicio, fechaHoraFin, tipoEscenario, codOrigenes);
     }
 
     public Optional<RutaEntity> findById(Long id) {

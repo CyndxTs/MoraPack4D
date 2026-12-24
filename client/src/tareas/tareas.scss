@@ -143,7 +143,10 @@
     h2 { margin: 0 0 10px; font-size: 1.1rem; font-weight: 700; }
     p { margin: 0 0 10px; color: #A7B6DA; font-size: 0.9rem; line-height: 1.5; }
   }
-  &__nota { font-size: 0.82rem !important; color: #FFB547 !important; }
+  &__lista {
+    margin: 0 0 12px; padding: 10px 12px 10px 28px; border-radius: 10px; background: #101D3F; border: 1px solid #1B2B57;
+    li { color: #EAF0FF; font-size: 0.9rem; line-height: 1.6; }
+  }
   &__acciones { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
   .boton--peligro { color: #fff; background: #B8505D; &:hover { background: #C65D6A; } }
 }

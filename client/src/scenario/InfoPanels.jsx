@@ -1,23 +1,24 @@
 import React, { useState } from "react";
 import { fechaServerALocal, formatFecha, formatHora } from "../utils/fechas";
 import { zonaCorta } from "../utils/zona";
+import { nivelDe } from "./alertas";
 import "./detalle.scss";
 
 // Paneles de detalle del panel lateral (vuelo, pedido, aeropuerto, ruta). Horas en la zona de la sesión.
 
-// Mismos umbrales que la leyenda: aviones 50/90 %, aeropuertos 50/80 %
-const nivel = (pct, alto = 80) => (pct < 50 ? "ok" : pct < alto ? "aviso" : "alerta");
+const TONO = { verde: "ok", amarillo: "aviso", rojo: "alerta" };
+const nivel = (pct, tipo) => TONO[nivelDe(tipo, pct)];
 const pct = (v, max) => (max > 0 ? Math.min(100, Math.round((v / max) * 100)) : 0);
 
-function Medidor({ etiqueta, valor, maximo, unidad = "u.", alto = 80 }) {
+function Medidor({ etiqueta, valor, maximo, unidad = "u.", tipo = "almacen" }) {
   const p = pct(valor, maximo);
   return (
     <div className="det-medidor">
       <div className="det-medidor__fila">
         <span>{etiqueta}</span>
-        <strong>{valor} / {maximo} {unidad} <em className={`det-tono--${nivel(p, alto)}`}>{p}%</em></strong>
+        <strong>{valor} / {maximo} {unidad} <em className={`det-tono--${nivel(p, tipo)}`}>{p}%</em></strong>
       </div>
-      <div className="det-medidor__barra"><span className={`det-fondo--${nivel(p, alto)}`} style={{ width: `${p}%` }} /></div>
+      <div className="det-medidor__barra"><span className={`det-fondo--${nivel(p, tipo)}`} style={{ width: `${p}%` }} /></div>
     </div>
   );
 }
@@ -63,7 +64,7 @@ export function FlightInfoPanel({ flight, getOrdersForFlight, nowMs }) {
       </header>
 
       <section className="det-seccion">
-        <Medidor etiqueta="Carga del avión" valor={flight.capacity || 0} maximo={flight.planeCapacity || 0} alto={90} />
+        <Medidor etiqueta="Carga del avión" valor={flight.capacity || 0} maximo={flight.planeCapacity || 0} tipo="vuelo" />
       </section>
 
       {flight.rutas?.length > 0 && (
@@ -92,7 +93,7 @@ export function OrderInfoPanel({ order, flights = [], simNowMs }) {
   if (!order) return null;
   const entregado = order.entregaMs != null && simNowMs != null && simNowMs >= order.entregaMs;
   const [tono, estado] = order.estado === "CANCELADO" ? ["neutro", "Cancelado"]
-    : order.estado === "CANCELADO_POR_ERROR" ? ["alerta", "Sin ruta a tiempo"]
+    : order.estado === "CANCELADO_POR_ERROR" ? ["alerta", "No atendido"]
     : entregado ? ["ok", "Entregado"] : ["info", "Planificado"];
   const lotes = (order.segmentaciones || []).flatMap((s) => s.lotes || []);
   const vuelo = (cod) => flights.find((f) => f.code === cod);
@@ -158,10 +159,16 @@ export function AirportInfoPanel({ airport, vuelosSaliendo = [], vuelosLlegando 
       <header className="det-cabecera">
         <div className="det-cabecera__fila">
           <span className="det-codigo">{airport.code}</span>
-          <span className={`det-estado det-estado--${airport.esSede ? "info" : "neutro"}`}>{airport.esSede ? "Sede" : "Aeropuerto"}</span>
+          <span className={`det-estado det-estado--${airport.abierto === false ? "alerta" : airport.esSede ? "info" : "neutro"}`}>{airport.abierto === false ? "Cerrado" : airport.esSede ? "Sede" : "Aeropuerto"}</span>
         </div>
         <h3 className="det-titulo">{airport.city}</h3>
         <p className="det-nota">{airport.country}{airport.continent ? ` · ${airport.continent}` : ""}</p>
+        {airport.cierres?.map((c) => {
+          const { desde, hasta } = c;
+          if (hasta != null && nowMs != null && nowMs >= hasta) return null;
+          const yaCerrado = nowMs != null && nowMs >= desde;
+          return <p key={desde} className="det-nota">{yaCerrado ? "Cerrado" : `Cierra el ${formatFecha(desde)}`}{hasta != null ? ` · reabre el ${formatFecha(hasta)}` : " · sin reapertura programada"}</p>;
+        })}
       </header>
 
       <section className="det-seccion">

@@ -48,8 +48,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     static UsuarioPrincipal autenticar(JwtService jwtService, SesionService sesionService, String token, HttpServletRequest request) {
         try {
             JwtService.TokenAcceso t = jwtService.validar(token);
-            if (sesionService.tokenInvalidado(t.idSesion(), t.emitidoEnSeg())) throw new JwtService.TokenInvalidoException(true);
-            return new UsuarioPrincipal(t.idUsuario(), t.codigo(), t.rol(), t.idSesion());
+            if (sesionService.tokenInvalidado(t.idSesion(), t.emitidoEnSeg()) || sesionService.esDeDemoCerrada(t.espacio(), t.emitidoEnSeg())) throw new JwtService.TokenInvalidoException(true);
+            return new UsuarioPrincipal(t.idUsuario(), t.codigo(), t.rol(), t.idSesion(), t.espacio());
         } catch (JwtService.TokenInvalidoException e) {
             if (request != null) request.setAttribute(ATRIBUTO_ERROR, e.isExpirado() ? "TOKEN_EXPIRADO" : "TOKEN_INVALIDO");
             return null;

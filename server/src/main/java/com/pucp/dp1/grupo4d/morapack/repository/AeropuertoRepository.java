@@ -38,6 +38,8 @@ public interface AeropuertoRepository extends JpaRepository<AeropuertoEntity, In
           AND (:texto IS NULL OR LOWER(a.codigo) LIKE LOWER(CONCAT('%', :texto, '%')) OR LOWER(a.ciudad) LIKE LOWER(CONCAT('%', :texto, '%'))
                OR LOWER(p.nombre) LIKE LOWER(CONCAT('%', :texto, '%')) OR LOWER(c.nombre) LIKE LOWER(CONCAT('%', :texto, '%')))
           AND (:esSede IS NULL OR a.es_sede = :esSede)
+          AND (:continente IS NULL OR c.nombre = :continente)
+          AND (:abierto IS NULL OR a.abierto = :abierto)
         ORDER BY a.es_sede DESC, a.codigo ASC
         """,
         countQuery = """
@@ -49,10 +51,12 @@ public interface AeropuertoRepository extends JpaRepository<AeropuertoEntity, In
           AND (:texto IS NULL OR LOWER(a.codigo) LIKE LOWER(CONCAT('%', :texto, '%')) OR LOWER(a.ciudad) LIKE LOWER(CONCAT('%', :texto, '%'))
                OR LOWER(p.nombre) LIKE LOWER(CONCAT('%', :texto, '%')) OR LOWER(c.nombre) LIKE LOWER(CONCAT('%', :texto, '%')))
           AND (:esSede IS NULL OR a.es_sede = :esSede)
+          AND (:continente IS NULL OR c.nombre = :continente)
+          AND (:abierto IS NULL OR a.abierto = :abierto)
         """,
         nativeQuery = true
     )
-    Page<AeropuertoEntity> buscar(@Param("texto") String texto, @Param("esSede") Boolean esSede, Pageable pageable);
+    Page<AeropuertoEntity> buscar(@Param("texto") String texto, @Param("esSede") Boolean esSede, @Param("continente") String continente, @Param("abierto") Boolean abierto, Pageable pageable);
 
     // ¿Está en uso por la operación ahora? Lotes vigentes en vuelos en curso desde/hacia él, o registros vigentes
     // que lo ocupan en este momento

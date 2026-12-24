@@ -8,7 +8,8 @@ import { generateGeodesicPath } from "./geo";
  *   flights  : [{ code, origin, destination, startTime, endTime, startMs, endMs, capacity, planeCapacity, path, rutas[] }]
  *   routes   : [{ ...RutaDTO, originCity, destinationCity }]
  *   orders   : [{ codigo, codCliente, codDestino, cantidadSolicitada, estado, fechaHoraGeneracion, generacionMs, segmentaciones[] }]
- *   noAtendidos : [PedidoNoAtendidoDTO]
+ *   noAtendidos, pendientes, cancelados : [PedidoNoAtendidoDTO]
+ *   historial : medidas de los últimos planes (Dashboard de Estado)
  *   lotesPorVuelo : Map<codVuelo, [{ pedidoCodigo, pedidoDestino, loteCodigo, cantidad }]>
  */
 
@@ -25,6 +26,8 @@ export function aeropuertosDesdeCatalogo(dtos = []) {
       lng: a.longitud,
       capacidad: a.capacidad ?? 0,
       esSede: !!a.esSede,
+      abierto: a.abierto !== false,
+      cierres: [],
       registros: [],
     };
   });
@@ -32,7 +35,7 @@ export function aeropuertosDesdeCatalogo(dtos = []) {
 }
 
 export function crearEscenarioVacio(airports = {}) {
-  return { airports, flights: [], routes: [], orders: [], noAtendidos: [], metricas: null, lotesPorVuelo: new Map(), recibidoEn: null };
+  return { airports, flights: [], routes: [], orders: [], noAtendidos: [], pendientes: [], cancelados: [], historial: [], metricas: null, lotesPorVuelo: new Map(), recibidoEn: null };
 }
 
 // Vacía lo dinámico (al detener una simulación) pero conserva el catálogo de aeropuertos
@@ -69,6 +72,9 @@ export function aplicarSolucion(prev, solucion, nowMs, { acumular = false } = {}
       lng: a.longitud ?? base.lng,
       capacidad: a.capacidad ?? base.capacidad ?? 0,
       esSede: a.esSede ?? base.esSede ?? false,
+      cierres: (a.cierres ?? []).map((c) => ({ desde: parseServerDateTime(c.desde), hasta: parseServerDateTime(c.hasta) })),
+      // En la solución el estado sale de los cierres: así también es correcto con el reloj simulado
+      abierto: undefined,
       registros: (a.registros || [])
         .filter((r) => r.sigueVigente)
         .map((r) => ({ ...r, ingresoMs: parseServerDateTime(r.fechaHoraIngreso), egresoMs: parseServerDateTime(r.fechaHoraEgreso) })),
@@ -184,7 +190,11 @@ export function aplicarSolucion(prev, solucion, nowMs, { acumular = false } = {}
     flights,
     routes,
     orders,
-    noAtendidos: solucion.pedidosNoAtendidos || [],
+    // PENDIENTE: registrado después del último plan, todavía no es un problema
+    noAtendidos: (solucion.pedidosNoAtendidos || []).filter((p) => p.motivo !== "PENDIENTE"),
+    pendientes: (solucion.pedidosNoAtendidos || []).filter((p) => p.motivo === "PENDIENTE"),
+    cancelados: solucion.pedidosCancelados || [],
+    historial: (solucion.historial || []).map((h) => ({ ...h, ms: parseServerDateTime(h.fechaHora) })).sort((a, b) => a.ms - b.ms),
     lotesPorVuelo,
     metricas: {
       utilizacionTemporal: solucion.ratioPromedioDeUtilizacionTemporal,

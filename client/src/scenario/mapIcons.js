@@ -1,5 +1,6 @@
 import L from "leaflet";
 import planeIconImg from "../assets/icons/planeMora.svg";
+import { COLOR_NIVEL, nivelDe } from "./alertas";
 
 // Los íconos se cachean: crear un L.divIcon por avión en cada tick era muy costoso
 
@@ -11,20 +12,8 @@ const FILTRO = {
   rojo: "invert(37%) sepia(79%) saturate(844%) hue-rotate(338deg) brightness(78%) contrast(120%)",
 };
 
-// Mismos umbrales que la leyenda: < 50% verde, < 90% amarillo, >= 90% rojo
-function nivelDeAvion(capacity, maxCapacity) {
-  if (!maxCapacity || maxCapacity <= 0) return "amarillo";
-  const ratio = capacity / maxCapacity;
-  if (ratio < 0.5) return "verde";
-  if (ratio < 0.9) return "amarillo";
-  return "rojo";
-}
-
-function nivelDeAeropuerto(ocupacion) {
-  if (ocupacion == null || ocupacion < 0.5) return "verde";
-  if (ocupacion < 0.8) return "amarillo";
-  return "rojo";
-}
+const nivelDeAvion = (capacity, maxCapacity) => (maxCapacity > 0 ? nivelDe("vuelo", (capacity / maxCapacity) * 100) : "amarillo");
+const nivelDeAeropuerto = (ocupacion) => nivelDe("almacen", ocupacion == null ? null : ocupacion * 100);
 
 const cachePlanes = new Map();
 export function planeIcon(capacity, maxCapacity, rotation) {
@@ -44,14 +33,14 @@ export function planeIcon(capacity, maxCapacity, rotation) {
 }
 
 const cacheAeropuertos = new Map();
-const COLOR_NIVEL = { verde: "#39D98A", amarillo: "#FFC24D", rojo: "#FF6B7A" };
 
 // Aeropuerto: anillo con el color de ocupación del almacén. Sede: marca celeste con la caja de MoraPack.
-export function airportIcon(esSede, ocupacion) {
+// Cerrado: gris con una línea.
+export function airportIcon(esSede, ocupacion, abierto = true) {
   const nivel = nivelDeAeropuerto(ocupacion);
-  const key = `${esSede ? 1 : 0}|${nivel}`;
+  const key = `${esSede ? 1 : 0}|${abierto ? nivel : "cerrado"}`;
   if (!cacheAeropuertos.has(key)) {
-    const c = COLOR_NIVEL[nivel];
+    const c = abierto ? COLOR_NIVEL[nivel] : "#7487B3";
     const size = esSede ? 30 : 18;
     const html = esSede
       ? `<svg class="airport-icon airport-icon--hub" width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
@@ -61,7 +50,7 @@ export function airportIcon(esSede, ocupacion) {
          </svg>`
       : `<svg class="airport-icon" width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
            <circle cx="9" cy="9" r="7.5" fill="#0A1228" stroke="${c}" stroke-width="2.2"/>
-           <circle cx="9" cy="9" r="2.6" fill="${c}"/>
+           ${abierto ? `<circle cx="9" cy="9" r="2.6" fill="${c}"/>` : `<path d="M5.6 12.4l6.8-6.8" stroke="${c}" stroke-width="2.2" stroke-linecap="round"/>`}
          </svg>`;
     cacheAeropuertos.set(key, L.divIcon({
       html,

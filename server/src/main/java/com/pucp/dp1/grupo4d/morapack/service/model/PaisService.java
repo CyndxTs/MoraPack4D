@@ -6,6 +6,7 @@
 
 package com.pucp.dp1.grupo4d.morapack.service.model;
 
+import com.pucp.dp1.grupo4d.morapack.model.enumeration.EstadoCatalogo;
 import com.pucp.dp1.grupo4d.morapack.mapper.PaisMapper;
 import com.pucp.dp1.grupo4d.morapack.model.dto.DTO;
 import com.pucp.dp1.grupo4d.morapack.model.dto.PaisDTO;
@@ -139,7 +140,7 @@ public class PaisService {
     public PaisEntity obtenerParaUsuario(String nombrePais) {
         String nombre = G4DUtility.Convertor.toAdmissible(nombrePais);
         if (nombre != null) {
-            return paisRepository.findByNombreAndHabilitadoTrue(nombre.trim()).orElseThrow(() -> new G4DException(String.format("El país ('%s') no está soportado por el sistema.", nombrePais)));
+            return paisRepository.findByNombreAndHabilitadoTrue(nombre.trim()).filter(p -> p.getEstado() == EstadoCatalogo.ACTIVO).orElseThrow(() -> new G4DException(String.format("El país ('%s') no está soportado por el sistema.", nombrePais)));
         }
         return paisRepository.findByNombreAndHabilitadoTrue(PAIS_POR_DEFECTO)
                 .or(() -> paisRepository.findAllByHabilitadoTrue().stream().findFirst())
@@ -152,7 +153,7 @@ public class PaisService {
         int tamanio = (request.getTamanio() != null && request.getTamanio() > 0) ? Math.min(request.getTamanio(), 200) : 30;
         String texto = G4DUtility.Convertor.toAdmissible(request.getTexto());
         String continente = G4DUtility.Convertor.toAdmissible(request.getFiltro());
-        org.springframework.data.domain.Page<PaisEntity> resultado = paisRepository.buscar(texto, continente, org.springframework.data.domain.PageRequest.of(pagina, tamanio));
+        org.springframework.data.domain.Page<PaisEntity> resultado = paisRepository.buscar(texto, continente, G4DUtility.Convertor.toAdmissible(request.getEstado()), org.springframework.data.domain.PageRequest.of(pagina, tamanio));
         List<DTO> dtos = new ArrayList<>();
         resultado.getContent().forEach(entity -> {
             PaisDTO dto = paisMapper.toDTO(entity);
@@ -171,17 +172,12 @@ public class PaisService {
         return nombres;
     }
 
-    // Deshabilitar: desaparece de las vistas y su nombre queda libre. No se puede si tiene aeropuertos habilitados.
-    @Transactional
-    public GenericResponse deshabilitar(String nombre, long aeropuertosHabilitados) {
-        PaisEntity pais = paisRepository.findByNombreAndHabilitadoTrue(nombre == null ? "" : nombre.trim())
-                .orElseThrow(() -> new G4DException(String.format("El país ('%s') no existe.", nombre)));
-        if (aeropuertosHabilitados > 0) {
-            throw new G4DException(String.format("%s tiene %d aeropuerto(s) habilitado(s): deshabilítalos primero.", pais.getNombre(), aeropuertosHabilitados));
-        }
-        pais.setHabilitado(false);
-        paisRepository.save(pais);
-        return new GenericResponse(true, String.format("País %s deshabilitado.", pais.getNombre()));
+    public PaisEntity requerir(String nombre) {
+        return paisRepository.findByNombreAndHabilitadoTrue(nombre == null ? "" : nombre.trim()).orElseThrow(() -> new G4DException(String.format("El país ('%s') no existe.", nombre)));
+    }
+
+    public List<PaisEntity> enBaja() {
+        return paisRepository.findAllByHabilitadoTrue().stream().filter(p -> p.getEstado() == EstadoCatalogo.EN_BAJA).toList();
     }
 
     public ListResponse listar(ListRequest request) {

@@ -4,6 +4,7 @@ import { SESION_STORAGE_KEY } from "../config";
 import { useNotify } from "../notifications/NotificationContext";
 import { actualizarUsuarioEnSesion, borrarSesion, guardarSesion, leerSesion } from "./session";
 import { emitir, escuchar } from "./eventos";
+import { guardarCodigoDemo, leerCodigoDemo } from "./demo";
 import { setZona } from "../utils/zona";
 
 const AuthContext = createContext(null);
@@ -40,7 +41,15 @@ export function AuthProvider({ children }) {
   }, []);
 
   // Sesión vencida o cerrada desde el server: aviso + modal de login sobre la misma página
-  useEffect(() => escuchar("sesion-expirada", () => {
+  useEffect(() => escuchar("sesion-expirada", (motivo) => {
+    // Su demo se cerró al reiniciarse el server: no hay nada que continuar, se sale al inicio y se entra a una nueva
+    if (motivo?.codigo === "DEMO_CERRADA") {
+      saliendoHasta.current = Date.now() + 1500;
+      setExpirada(false);
+      emitir("logout");
+      setModal({ vista: "login", aviso: motivo.mensaje });
+      return;
+    }
     setExpirada(true);
     setModal({ vista: "login", aviso: "Tu sesión expiró. Vuelve a iniciar sesión para continuar." });
   }), [notify]);
@@ -66,11 +75,12 @@ export function AuthProvider({ children }) {
     if (anterior && anterior.tokenRefresco !== respuesta.tokenRefresco) {
       api.cerrarSesion(anterior.tokenRefresco).catch(() => {});
     }
+    guardarCodigoDemo(respuesta.codigoDemo);
     guardarSesion(respuesta);
     return respuesta.usuario;
   }, []);
 
-  const login = useCallback(async (correo, contrasenia) => completarIngreso(await api.iniciarSesion(correo.trim(), contrasenia)), [completarIngreso]);
+  const login = useCallback(async (correo, contrasenia) => completarIngreso(await api.iniciarSesion(correo.trim(), contrasenia, leerCodigoDemo())), [completarIngreso]);
 
   const logout = useCallback(async () => {
     const actual = leerSesion();
@@ -90,6 +100,7 @@ export function AuthProvider({ children }) {
   const value = useMemo(() => ({
     usuario: sesion?.usuario ?? null,
     expiraSesion: sesion?.expiraSesion ?? null,
+    codigoDemo: sesion?.codigoDemo ?? null,
     login,
     logout,
     completarIngreso,

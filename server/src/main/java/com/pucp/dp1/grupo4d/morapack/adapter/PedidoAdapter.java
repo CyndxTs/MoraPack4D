@@ -11,6 +11,7 @@ import com.pucp.dp1.grupo4d.morapack.model.entity.*;
 import com.pucp.dp1.grupo4d.morapack.service.model.PedidoService;
 import com.pucp.dp1.grupo4d.morapack.util.G4DUtility;
 import org.springframework.stereotype.Component;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.*;
 
 @Component
@@ -21,8 +22,8 @@ public class PedidoAdapter {
     private final RutaAdapter rutaAdapter;
     private final LoteAdapter loteAdapter;
     private final SegmentacionAdapter segmentacionAdapter;
-    private final Map<String, Map<String, Pedido>> poolAlgorithm = new HashMap<>();
-    private final Map<String, Map<String, PedidoEntity>> poolEntity = new HashMap<>();
+    private final Map<String, Map<String, Pedido>> poolAlgorithm = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, PedidoEntity>> poolEntity = new ConcurrentHashMap<>();
 
     public PedidoAdapter(UsuarioAdapter usuarioAdapter, AeropuertoAdapter aeropuertoAdapter, RutaAdapter rutaAdapter, LoteAdapter loteAdapter, PedidoService pedidoService, SegmentacionAdapter segmentacionAdapter) {
         this.usuarioAdapter = usuarioAdapter;
@@ -59,11 +60,11 @@ public class PedidoAdapter {
         return algorithm;
     }
 
-    public PedidoEntity toEntity(String idTransaccion, Pedido algorithm, String tipoEscenario) {
+    public PedidoEntity toEntity(String idTransaccion, Pedido algorithm, String tipoEscenario, String espacio) {
         if(poolEntity.containsKey(idTransaccion) && poolEntity.get(idTransaccion).containsKey(algorithm.getCodigo())) {
             return poolEntity.get(idTransaccion).get(algorithm.getCodigo());
         }
-        PedidoEntity entity = pedidoService.findByUniqueAttributes(algorithm.getCodigo(), tipoEscenario).orElse(null);
+        PedidoEntity entity = pedidoService.findByUniqueAttributes(algorithm.getCodigo(), tipoEscenario, espacio).orElse(null);
         if (entity != null) {
             entity.setFechaHoraProcesamiento(algorithm.getFechaHoraProcesamiento());
             entity.setFechaHoraExpiracion(algorithm.getFechaHoraExpiracion());

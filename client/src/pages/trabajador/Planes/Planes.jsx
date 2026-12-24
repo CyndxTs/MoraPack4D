@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from "react";
 import {
-  BarraFiltros, Campo, ConfirmarDeshabilitar, Etiqueta, IconoMas, Modal, ModoRegistro, OmitirErrores, PaginaGestion, Paginador, Segmentado, Selector, Tabla, ZonaArchivo,
+  BarraFiltros, Campo, Confirmacion, ConfirmarBaja, EstadoBaja, Etiqueta, IconoMas, Modal, ModoRegistro, OmitirErrores, PaginaGestion, Paginador, Segmentado, Selector, Tabla, ZonaArchivo, capaLimiteImportaciones,
 } from "../../../components/Gestion/Gestion";
-import { buscarPlanesPagina, deshabilitarPlan, useAeropuertos } from "../../../api/catalogos";
+import { buscarPlanesPagina, desactivarPlan, eliminarPlan, reactivarPlan, useAeropuertos } from "../../../api/catalogos";
 import { useTareas } from "../../../tareas/TareasContext";
 import { invalidarPaginado } from "../../../paginacion/usePaginado";
 import { useTablaServidor } from "../../../paginacion/useTablaServidor";
@@ -11,7 +11,9 @@ import { registrarPlan, TIPO_ARCHIVO } from "../../../api/importacion";
 import { useNotify } from "../../../notifications/NotificationContext";
 import { horaUTCALocal } from "../../../utils/fechas";
 import { zonaCorta } from "../../../utils/zona";
-import { conTarea } from "../../../tareas/bus";
+import { conTarea, olvidarProceso, revisarProcesos } from "../../../tareas/bus";
+import { useAuth } from "../../../auth/AuthContext";
+import Eventos from "./Eventos";
 
 const pad = (n) => String(n).padStart(2, "0");
 
@@ -23,22 +25,29 @@ function localAUtc(hhmm, huso) {
   return `${pad(Math.floor(min / 60))}:${pad(min % 60)}`;
 }
 
-const VACIOS = { origen: "", destino: "", orden: "asc" };
+const VACIOS = { origen: "", destino: "", estado: "", orden: "asc" };
+const ESTADOS = [{ value: "", label: "Todos" }, { value: "ACTIVO", label: "Activos" }, { value: "EN_BAJA", label: "En proceso" }, { value: "INACTIVO", label: "Desactivados" }];
 
-// Planes de vuelo (paginados y buscados en la BD)
+// Pantalla "Planes": arriba los planes de vuelo y abajo sus eventos (paginados y buscados en la BD)
 export default function Planes() {
   const notify = useNotify();
   const { iniciar } = useImportaciones();
   const { datos: aeropuertos } = useAeropuertos();
   const [borrador, setBorrador] = useState(VACIOS);
   const [panel, setPanel] = useState(false);
-  const [modal, setModal] = useState(null); // "registrar" | { deshabilitar }
+  const [modal, setModal] = useState(null); // "registrar" | { desactivar } | { eliminar }
+  const { usuario } = useAuth();
+  const { procesos } = useTareas();
+  const soloLectura = !!usuario?.esDemo; // en la demo los planes son los de la operación real
+  const faltaDe = (p) => procesos.find((x) => x.clave === `plan:${p.codigo}`)?.detalle;
+  const refrescar = () => { invalidarPaginado("planes"); revisarProcesos(); };
+  const reactivar = (p) => conTarea({ titulo: p.estado === "EN_BAJA" ? `Deshaciendo la baja del plan ${p.codigo}` : `Reactivando el plan ${p.codigo}`, despues: () => { olvidarProceso(`plan:${p.codigo}`); refrescar(); } }, () => reactivarPlan(p.codigo)).catch(() => {});
 
   const tabla = useTablaServidor({
     recurso: "planes",
     etiqueta: "planes de vuelo",
     filtrosIniciales: VACIOS,
-    cargar: ({ texto, origen, destino, orden }, pag, tam) => buscarPlanesPagina({ texto: texto ? texto.toUpperCase() : null, codOrigen: origen || null, codDestino: destino || null, orden }, pag, tam),
+    cargar: ({ texto, origen, destino, estado, orden }, pag, tam) => buscarPlanesPagina({ texto: texto ? texto.toUpperCase() : null, codOrigen: origen || null, codDestino: destino || null, estado: estado || null, orden }, pag, tam),
     onError: (e) => notify("danger", e.message),
   });
   const aplicados = tabla.filtros;
@@ -48,6 +57,7 @@ export default function Planes() {
   const activos = [];
   if (aplicados.origen) activos.push({ clave: "origen", texto: `Origen ${aplicados.origen}` });
   if (aplicados.destino) activos.push({ clave: "destino", texto: `Destino ${aplicados.destino}` });
+  if (aplicados.estado) activos.push({ clave: "estado", texto: ESTADOS.find((e) => e.value === aplicados.estado).label });
   if (aplicados.orden === "desc") activos.push({ clave: "orden", texto: "Salida descendente" });
 
   const columnas = [
@@ -58,14 +68,24 @@ export default function Planes() {
     { label: "Duración", key: "duracion", alinear: "derecha", render: (p) => (typeof p.duracion === "number" ? `${p.duracion.toFixed(2)} h` : "—") },
     { label: "Capacidad", key: "capacidad", alinear: "derecha" },
     { label: "Eventos", key: "eventos", alinear: "derecha", render: (p) => (p.eventos?.length ? <Etiqueta tono="aviso">{p.eventos.length}</Etiqueta> : <span className="tenue">0</span>) },
-    { label: "", key: "acciones", alinear: "derecha", render: (p) => <button type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ deshabilitar: p })}>Deshabilitar</button> },
+    { label: "Estado", key: "estado", render: (p) => <EstadoBaja estado={p.estado} detalle={faltaDe(p)} /> },
+    ...(soloLectura ? [] : [{
+      label: "", key: "acciones", alinear: "derecha",
+      render: (p) => (p.estado === "EN_BAJA" ? <button type="button" className="accion-tabla" onClick={() => reactivar(p)}>Deshacer</button>
+        : p.estado === "INACTIVO" ? (
+          <>
+            <button type="button" className="accion-tabla" onClick={() => reactivar(p)}>Reactivar</button>
+            <button type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ eliminar: p })}>Eliminar</button>
+          </>
+        ) : <button type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ desactivar: p })}>Desactivar</button>),
+    }]),
   ];
 
   return (
     <PaginaGestion
       titulo="Planes de vuelo"
-      descripcion="Vuelos diarios de Aerolínea PACK entre aeropuertos de la red."
-      acciones={<button type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar planes</button>}
+      descripcion="Vuelos diarios de Aerolínea PACK entre aeropuertos de la red. Más abajo, los eventos que los afectan."
+      acciones={soloLectura ? null : <button type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar planes</button>}
     >
       <BarraFiltros
         onRecargar={tabla.recargar} recargando={tabla.recargando}
@@ -88,7 +108,8 @@ export default function Planes() {
             <option value="">Todos</option>{codigos.map((c) => <option key={c}>{c}</option>)}
           </select>
         </Campo>
-        <Campo label="Orden por salida">
+        <Campo label="Estado" ancho="seg"><Segmentado nombre="Estado" opciones={ESTADOS} value={borrador.estado} onChange={(v) => setBorrador({ ...borrador, estado: v })} /></Campo>
+        <Campo label="Orden por salida" ancho="seg">
           <Segmentado nombre="Orden" opciones={[{ value: "asc", label: "Ascendente" }, { value: "desc", label: "Descendente" }]} value={borrador.orden} onChange={(v) => setBorrador({ ...borrador, orden: v })} />
         </Campo>
       </BarraFiltros>
@@ -106,21 +127,29 @@ export default function Planes() {
           }}
         />
       )}
-      {modal?.deshabilitar && (
-        <ConfirmarDeshabilitar
-          titulo={`Deshabilitar el plan ${modal.deshabilitar.codigo}`}
-          descripcion="El plan deja de usarse en las próximas planificaciones y desaparece de la tabla. No se permite si la operación lo está usando ahora. No se puede deshacer."
+      {modal?.desactivar && (
+        <ConfirmarBaja
+          titulo={`Desactivar el plan ${modal.desactivar.codigo}`}
+          descripcion="Desde ahora no recibe envíos nuevos. Los vuelos que ya llevan carga salen y aterrizan con normalidad; después el plan queda desactivado. Puedes deshacerlo o reactivarlo cuando quieras."
           cambios={[
-            { campo: "Ruta", antes: `${modal.deshabilitar.codOrigen} → ${modal.deshabilitar.codDestino}`, despues: "Deshabilitada" },
-            { campo: `Salida (${zonaCorta()})`, antes: horaUTCALocal(modal.deshabilitar.horaSalida), despues: "—" },
+            { campo: "Ruta", antes: `${modal.desactivar.codOrigen} → ${modal.desactivar.codDestino}`, despues: "Sin envíos nuevos" },
+            { campo: `Salida (${zonaCorta()})`, antes: horaUTCALocal(modal.desactivar.horaSalida), despues: "—" },
           ]}
           onCerrar={() => setModal(null)}
           onConfirmar={() => {
-            const p = modal.deshabilitar;
+            const p = modal.desactivar;
             setModal(null);
-            conTarea({ titulo: `Deshabilitando el plan ${p.codigo}`, despues: () => invalidarPaginado("planes") }, () => deshabilitarPlan(p.codigo)).catch(() => {});
+            conTarea({ titulo: `Desactivando el plan ${p.codigo}`, despues: refrescar }, () => desactivarPlan(p.codigo)).catch(() => {});
           }} />
       )}
+      {modal?.eliminar && (
+        <Confirmacion titulo={`Eliminar el plan ${modal.eliminar.codigo}`} accion="Eliminar plan" peligro
+          mensaje="Sale de la lista y no se puede deshacer. Sus datos se borran cuando ningún vuelo o evento lo mencione."
+          onCerrar={() => setModal(null)}
+          onConfirmar={() => { const p = modal.eliminar; setModal(null); conTarea({ titulo: `Eliminando el plan ${p.codigo}`, despues: refrescar }, () => eliminarPlan(p.codigo)).catch(() => {}); }} />
+      )}
+
+      <Eventos />
     </PaginaGestion>
   );
 }
@@ -129,7 +158,7 @@ function RegistrarPlanesModal({ onCerrar, onListo, onImportar }) {
   const notify = useNotify();
   const [modo, setModo] = useState("manual");
   const { datos: aeropuertos } = useAeropuertos({ onError: (e) => notify("danger", e.message) });
-  const { cupoImportaciones } = useTareas();
+  const { cupoImportaciones, maxImportaciones } = useTareas();
   const [omitirErrores, setOmitirErrores] = useState(false);
   const [origen, setOrigen] = useState(null);
   const [destino, setDestino] = useState(null);
@@ -164,7 +193,7 @@ function RegistrarPlanesModal({ onCerrar, onListo, onImportar }) {
   };
 
   return (
-    <Modal titulo="Registrar planes de vuelo" descripcion="Un plan a la vez o un archivo completo." onCerrar={onCerrar} bloqueado={enviando} ancho="ancho"
+    <Modal titulo="Registrar planes de vuelo" capa={capaLimiteImportaciones(cupoImportaciones, maxImportaciones)}  descripcion="Un plan a la vez o un archivo completo." onCerrar={onCerrar} bloqueado={enviando} ancho="ancho"
       pie={<>
         <button type="button" className="boton boton--fantasma" onClick={onCerrar} disabled={enviando}>Cancelar</button>
         <button type="button" className="boton boton--primario" disabled={enviando} onClick={() => (modo === "manual" ? registrar() : (archivos.length ? onImportar(archivos, omitirErrores) : setError("Elige al menos un archivo.")))}>

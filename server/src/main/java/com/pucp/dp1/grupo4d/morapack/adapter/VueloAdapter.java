@@ -11,6 +11,7 @@ import com.pucp.dp1.grupo4d.morapack.model.entity.VueloEntity;
 import com.pucp.dp1.grupo4d.morapack.service.model.VueloService;
 import com.pucp.dp1.grupo4d.morapack.util.G4DUtility;
 import org.springframework.stereotype.Component;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -18,8 +19,8 @@ import java.util.Map;
 public class VueloAdapter {
     private final VueloService vueloService;
     private final PlanAdapter planAdapter;
-    private final Map<String, Map<String, Vuelo>> poolAlgorithm = new HashMap<>();
-    private final Map<String, Map<String, VueloEntity>> poolEntity = new HashMap<>();
+    private final Map<String, Map<String, Vuelo>> poolAlgorithm = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, VueloEntity>> poolEntity = new ConcurrentHashMap<>();
 
     public VueloAdapter(PlanAdapter planAdapter, VueloService vueloService) {
         this.planAdapter = planAdapter;

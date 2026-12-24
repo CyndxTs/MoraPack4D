@@ -6,6 +6,7 @@
 
 package com.pucp.dp1.grupo4d.morapack.mapper;
 
+import com.pucp.dp1.grupo4d.morapack.security.SesionActual;
 import com.pucp.dp1.grupo4d.morapack.model.algorithm.Aeropuerto;
 import com.pucp.dp1.grupo4d.morapack.model.algorithm.Evento;
 import com.pucp.dp1.grupo4d.morapack.model.algorithm.Plan;
@@ -64,11 +65,13 @@ public class PlanMapper {
         List<EventoDTO> eventosDTO = new ArrayList<>();
         List<EventoEntity> eventosEntity = entity.getEventos();
         for (EventoEntity eventoEntity : eventosEntity) {
-            if (Boolean.FALSE.equals(eventoEntity.getHabilitado())) continue;
+            // Solo los eventos del espacio de quien consulta
+            if (Boolean.FALSE.equals(eventoEntity.getHabilitado()) || !SesionActual.espacio().equals(eventoEntity.getEspacio())) continue;
             EventoDTO eventoDTO = eventoMapper.toDTO(eventoEntity);
             eventosDTO.add(eventoDTO);
         }
         planDTO.setEventos(eventosDTO);
+        planDTO.setEstado(entity.getEstado().toString());
         return planDTO;
     }
 }

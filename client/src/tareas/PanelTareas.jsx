@@ -7,7 +7,7 @@ import "./tareas.scss";
 
 const BASE_SIMULACION = "/trabajador/simulacion";
 const fmt = (n) => Number(n || 0).toLocaleString("es-PE");
-const RESULTADO_SIM = { EXITOSO: "Completada", COLAPSO: "Completada con colapso", FORZADO: "Detenida", ERRONEO: "Error en el server" };
+const RESULTADO_SIM = { EXITOSO: "Completada", COLAPSO: "Completada con colapso", FORZADO: "Detenida", ERRONEO: "Error en el server", REINICIO: "Cancelada por reinicio" };
 
 function textoImportacion(t) {
   if (t.estado === "ok") return t.mensaje || "Importación terminada";
@@ -42,7 +42,7 @@ function Acciones({ t, onQuitar, onReintentar }) {
     <>
       {reintentable && <button type="button" className="imp-item__abrir" onClick={onReintentar}>Reintentar</button>}
       {quitable && (
-        <button type="button" className="imp-item__abrir imp-item__abrir--quitar" onClick={onQuitar} aria-label={`Cancelar ${t.nombre ?? t.titulo}`} title={t.estado === "cargando" ? "Cancelar tarea" : "Quitar del panel"}>✕</button>
+        <button type="button" className="imp-item__abrir imp-item__abrir--quitar" onClick={onQuitar} aria-label={`${t.textoCancelar ?? "Cancelar"}: ${t.nombre ?? t.titulo}`} title={t.estado === "cargando" ? t.textoCancelar ?? "Cancelar tarea" : "Quitar del panel"}>✕</button>
       )}
     </>
   );
@@ -101,11 +101,12 @@ function ItemImportacion({ t, saliendo, onQuitar, onReintentar }) {
   );
 }
 
-function ItemSistema({ t, saliendo, onQuitar, onReintentar }) {
+// t.ver: ruta donde se sigue la tarea (p. ej. la simulación de entregas del cliente)
+function ItemSistema({ t, saliendo, onQuitar, onReintentar, onVer }) {
   const [detalle, setDetalle] = useState(false);
   const medible = typeof t.pct === "number";
-  const pct = Math.round(t.pct ?? 0);
-  const sub = t.estado === "cargando" ? (t.intento > 1 ? `Reintentando · intento ${t.intento} de ${INTENTOS_MAX}` : medible ? `${pct}%` : "En curso") : ESTADO_TEXTO[t.estado] ?? "Completada";
+  const pct = Math.floor(t.pct ?? 0);
+  const sub = t.subtitulo && t.estado === "cargando" ? t.subtitulo : t.estado === "cargando" ? (t.intento > 1 ? `Reintentando · intento ${t.intento} de ${INTENTOS_MAX}` : medible ? `${pct}%` : "En curso") : ESTADO_TEXTO[t.estado] ?? "Completada";
   return (
     <li className={`imp-item imp-item--${t.estado} imp-item--sistema${saliendo ? " is-saliendo" : ""}`}>
       <div className="imp-item__fila">
@@ -114,6 +115,7 @@ function ItemSistema({ t, saliendo, onQuitar, onReintentar }) {
           <span className="imp-item__nombre" title={t.titulo}>{t.titulo}</span>
           <span className="imp-item__tipo">{sub}</span>
         </div>
+        {onVer && <button type="button" className="imp-item__abrir" onClick={onVer}>Ver</button>}
         <Acciones t={t} onQuitar={onQuitar} onReintentar={onReintentar} />
       </div>
       {t.estado === "cargando"
@@ -136,12 +138,12 @@ function ItemSimulacion({ t, onVer, onDescartar, abierta }) {
   const [detalle, setDetalle] = useState(false);
   const nombre = `Simulación · ${formatFecha(t.meta.inicioMs)}`;
   const terminada = t.fase === "fin" || t.fase === "cierre";
-  const pct = terminada ? 100 : Math.round(t.pct ?? 0);
+  const pct = terminada ? 100 : Math.floor(t.pct ?? 0);
   const sub = t.fase === "iniciando" ? "Preparando…"
     : t.fase === "curso" ? (t.colapso ? `En colapso · ${pct}%` : `${pct}%`)
       : t.fase === "cierre" ? "Completada" : RESULTADO_SIM[t.resultado] ?? "Completada";
   const texto = t.fase === "iniciando" ? "Preparando el primer bloque de la simulación."
-    : t.fase === "curso" ? `${pct}% del tiempo simulado recorrido.${t.colapso ? " Se detectó un colapso logístico: la simulación sigue hasta su plazo." : ""}`
+    : t.fase === "curso" ? `${pct}% del tiempo simulado recorrido.${t.colapso ? " Se detectó un colapso logístico: la simulación sigue hasta su plazo." : ""}${t.meta.terminada ? " El servidor ya calculó toda la semana; falta que termine de verse en el mapa." : ""}`
       : t.fase === "cierre" ? "Completada. El server está cerrando la semana."
         : `${RESULTADO_SIM[t.resultado] ?? "Terminada"}. Ábrela con «Ver» para revisar su Dashboard de Estado.`;
   return (
@@ -163,11 +165,15 @@ function ItemSimulacion({ t, onVer, onDescartar, abierta }) {
 }
 
 function ModalSalida({ activas, onResolver }) {
-  const nImp = activas.importaciones.length;
+  const plural = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
   const nSim = activas.simulaciones.length;
-  const partes = [];
-  if (nImp) partes.push(`${nImp} ${nImp === 1 ? "importación" : "importaciones"}`);
-  if (nSim) partes.push(`${nSim} ${nSim === 1 ? "simulación" : "simulaciones"}`);
+  const lista = [
+    activas.simulaciones.length && plural(activas.simulaciones.length, "simulación", "simulaciones"),
+    activas.importaciones.length && plural(activas.importaciones.length, "importación", "importaciones"),
+    activas.exportaciones.length && plural(activas.exportaciones.length, "reporte generándose", "reportes generándose"),
+    activas.entregas.length && "La simulación de tus entregas (se detiene al salir)",
+  ].filter(Boolean);
+  const enServidor = activas.simulaciones.length + activas.importaciones.length + activas.exportaciones.length > 0;
   const cerrarRef = useRef(null);
   useEffect(() => {
     cerrarRef.current?.focus();
@@ -178,13 +184,13 @@ function ModalSalida({ activas, onResolver }) {
   return (
     <div className="tareas-salida" role="presentation" onClick={(e) => { if (e.target === e.currentTarget) onResolver("cancelar"); }}>
       <div className="tareas-salida__caja" role="dialog" aria-modal="true" aria-labelledby="tareas-salida-titulo">
-        <h2 id="tareas-salida-titulo">Tienes {partes.join(" y ")} en curso</h2>
-        <p>Si las dejas corriendo, seguirán en el servidor y volverán a aparecer en tu panel cuando inicies sesión de nuevo.</p>
-        {nImp > 0 && <p className="tareas-salida__nota">Las importaciones no se pueden detener a mitad (dejarían datos incompletos): siempre terminan en el servidor.</p>}
+        <h2 id="tareas-salida-titulo">Tienes tareas en curso</h2>
+        <ul className="tareas-salida__lista">{lista.map((t) => <li key={t}>{t}</li>)}</ul>
+        {enServidor && <p>Si las dejas corriendo, siguen en el servidor y vuelven a tu panel cuando inicies sesión de nuevo.</p>}
         <div className="tareas-salida__acciones">
           <button type="button" ref={cerrarRef} className="boton boton--fantasma" onClick={() => onResolver("cancelar")}>Volver</button>
           {nSim > 0 && <button type="button" className="boton boton--peligro" onClick={() => onResolver("detener")}>Detener simulaciones y salir</button>}
-          <button type="button" className="boton boton--primario" onClick={() => onResolver("dejar")}>Dejarlas corriendo y salir</button>
+          <button type="button" className="boton boton--primario" onClick={() => onResolver("dejar")}>{enServidor ? "Dejarlas corriendo y salir" : "Salir"}</button>
         </div>
       </div>
     </div>
@@ -289,7 +295,7 @@ export default function PanelTareas() {
               if (t.clase === "simulacion") {
                 return <ItemSimulacion key={k} t={t} abierta={location.pathname === rutaDe(t)} onVer={() => verSimulacion(t)} onDescartar={() => descartar(t)} />;
               }
-              return <ItemSistema key={k} t={t} saliendo={itemsSaliendo.has(k)} onQuitar={() => quitar(t)} onReintentar={() => reintentar(t)} />;
+              return <ItemSistema key={k} t={t} onVer={t.ver && location.pathname !== t.ver ? () => navigate(t.ver) : null} saliendo={itemsSaliendo.has(k)} onQuitar={() => quitar(t)} onReintentar={() => reintentar(t)} />;
             })}
           </ul>
         </div>

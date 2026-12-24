@@ -13,6 +13,10 @@ import lombok.Data;
 public class BusquedaRequest {
     private String texto;
     private String filtro;     // p. ej. continente (países) | SEDE / DESTINO (aeropuertos)
+    // Opcionales: se combinan con el filtro propio (null = todos)
+    private String continente; // aeropuertos
+    private String estado;     // países y eventos de aeropuerto: su estado | aeropuertos: ABIERTO / CERRADO
+    private String tipo;       // eventos de vuelo y de aeropuerto
     private Integer pagina;
     private Integer tamanio;
 }

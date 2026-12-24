@@ -97,12 +97,15 @@ public class GVNS {
             Set<Ruta> rutasEnOperacion = pAux.rutas;
             Map<Pedido, String> fallidos = new LinkedHashMap<>();
             G4DUtility.Logger.Stats.reset_ped_count(pedidos.size());
+            // Pedidos hacia una sede: atendidos en su propio aeropuerto, antes de buscar o construir cualquier ruta
+            entregarEnSedes(pedidos);
             // Preparación de replanificación (rutas en curso respecto del umbral)
             prepararReplanificacion(pAux, pedidos);
             // Atención & reatención de pedidos
             for (Pedido pedido : pedidos) {
                 G4DUtility.Logger.Stats.reset_prod_count(pedido.getCantidadSolicitada());
                 G4DUtility.Logger.Stats.log_stat_ped();
+                pAux.generacionEnCurso = pedido.getFechaHoraGeneracion();
                 if(!pedido.getFueAtendido()) {
                     if(!atenderPedido(pAux, pedido, origenes, planes, vuelosEnTransito, rutasEnOperacion)) {
                         G4DUtility.Logger.Stats.log_err_stat();
@@ -137,6 +140,19 @@ public class GVNS {
         }
         problematica.reasignar(mejorProblematica);
         return mejorSolucion;
+    }
+
+    // Una sede ya tiene el producto: el pedido se atiende al instante y no tiene ruta. Sale de la lista porque no ocupa
+    // vuelos ni almacén (en la operación, G4DService ya guardó su entrega antes de planificar). Los que ya vienen
+    // en camino con una ruta asignada la conservan.
+    private void entregarEnSedes(List<Pedido> pedidos) {
+        pedidos.removeIf(p -> {
+            if (Boolean.TRUE.equals(p.getFueAtendido()) || !Boolean.TRUE.equals(p.getDestino().getEsSede())) return false;
+            p.setFueAtendido(true);
+            p.setFechaHoraProcesamiento(p.getFechaHoraGeneracion());
+            p.setFechaHoraExpiracion(p.getFechaHoraGeneracion());
+            return true;
+        });
     }
 
     // Para cada pedido ya atendido, decide qué pasa con cada lote respecto del umbral de replanificación:

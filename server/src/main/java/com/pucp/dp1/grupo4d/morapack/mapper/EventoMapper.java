@@ -37,6 +37,7 @@ public class EventoMapper {
         dto.setNuevaCapacidad(entity.getNuevaCapacidad());
         dto.setCodPlan(entity.getPlan().getCodigo());
         dto.setTipoEscenario(entity.getTipoEscenario().toString());
+        dto.setAnulacionSolicitada(entity.getAnulacionSolicitada());
         return dto;
     }
 }

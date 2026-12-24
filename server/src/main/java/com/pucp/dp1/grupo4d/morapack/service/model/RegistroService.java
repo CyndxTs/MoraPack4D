@@ -69,4 +69,8 @@ public class RegistroService {
         entities.forEach(entity -> dtos.add(registroMapper.toDTO(entity)));
         return new ListResponse(true, String.format("Registros listados correctamente! ('%d')", dtos.size()), dtos);
     }
+
+    public List<RegistroEntity> findVigentesDeOperacion(String espacio, java.time.LocalDateTime desde) {
+        return registroRepository.findVigentesDeOperacion(espacio, desde);
+    }
 }

@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  BarraFiltros, Campo, ConfirmarDeshabilitar, Etiqueta, IconoMas, Modal, ModoRegistro, OmitirErrores, PaginaGestion, Paginador, Segmentado, Selector, Tabla, ZonaArchivo,
+  BarraFiltros, Campo, ConfirmarBaja, Etiqueta, IconoMas, Modal, ModoRegistro, OmitirErrores, Paginador, Segmentado, Selector, Tabla, ZonaArchivo, capaLimiteImportaciones,
 } from "../../../components/Gestion/Gestion";
-import { buscarEventosPagina, buscarPlanesPagina, deshabilitarEvento, useAeropuertos } from "../../../api/catalogos";
+import { buscarEventosPagina, buscarPlanesPagina, anularEvento, useAeropuertos } from "../../../api/catalogos";
 import { useTareas } from "../../../tareas/TareasContext";
 import { invalidarPaginado } from "../../../paginacion/usePaginado";
 import { useTablaServidor } from "../../../paginacion/useTablaServidor";
@@ -12,22 +12,25 @@ import { useNotify } from "../../../notifications/NotificationContext";
 import { fechaServerALocal, fromInputs, horaUTCALocal, parseServerDateTime, toInputDate, toServerDateTime } from "../../../utils/fechas";
 import { zonaCorta, zonaLarga } from "../../../utils/zona";
 import { conTarea } from "../../../tareas/bus";
+import { useAuth } from "../../../auth/AuthContext";
 
 const TIPOS_EVENTO = { CANCELACION: ["alerta", "Cancelación"], REPROGRAMACION: ["aviso", "Reprogramación"], REAJUSTE_CAPACIDAD: ["info", "Reajuste de capacidad"] };
 const ESCENARIOS = [{ value: "OPERACION", label: "Operación" }, { value: "SIMULACION", label: "Simulación" }];
 const DIA = 86400000;
 
-const VACIOS = { filtro: "" };
-// Solo se deshabilita si el vuelo aún no despegó
+const VACIOS = { filtro: "", tipo: "" };
+const FILTRO_ESCENARIO = [{ value: "", label: "Todos" }, ...ESCENARIOS];
+const FILTRO_TIPO = [{ value: "", label: "Todos" }, { value: "CANCELACION", label: "Cancelación" }, { value: "REPROGRAMACION", label: "Reprogramación" }, { value: "REAJUSTE_CAPACIDAD", label: "Reajuste" }];
+// Solo se anula si el vuelo aún no despegó
 const yaDespego = (ev) => { const t = parseServerDateTime(ev.fechaHoraInicio); return t != null && t <= Date.now(); };
 
-// Eventos sobre vuelos concretos (cancelación, reprogramación, reajuste). Búsqueda y paginación en la BD.
+// Eventos de vuelo (cancelación, reprogramación, reajuste): sección "Eventos" de la pantalla Planes. Búsqueda y paginación en la BD.
 export default function Eventos() {
   const notify = useNotify();
   const { iniciar } = useImportaciones();
   const [borrador, setBorrador] = useState(VACIOS);
   const [panel, setPanel] = useState(false);
-  const [modal, setModal] = useState(null); // "registrar" | { deshabilitar }
+  const [modal, setModal] = useState(null); // "registrar" | { anular }
   const tabla = useTablaServidor({
     recurso: "eventos",
     etiqueta: "eventos",
@@ -36,7 +39,10 @@ export default function Eventos() {
     onError: (err) => notify("danger", err.message),
   });
   const aplicar = (f = borrador) => { tabla.setFiltros(f); setBorrador(f); setPanel(false); };
-  const activos = tabla.filtros.filtro ? [{ clave: "filtro", texto: tabla.filtros.filtro === "OPERACION" ? "Operación" : "Simulación" }] : [];
+  const activos = [
+    tabla.filtros.filtro && { clave: "filtro", texto: tabla.filtros.filtro === "OPERACION" ? "Operación" : "Simulación" },
+    tabla.filtros.tipo && { clave: "tipo", texto: TIPOS_EVENTO[tabla.filtros.tipo][1] },
+  ].filter(Boolean);
 
   const columnas = [
     { label: "Código", key: "codigo", render: (ev) => <span className="codigo">{ev.codigo}</span> },
@@ -51,8 +57,10 @@ export default function Eventos() {
     {
       label: "", key: "acciones", alinear: "derecha",
       render: (ev) => (
-        <button type="button" className="accion-tabla accion-tabla--peligro" disabled={yaDespego(ev)} title={yaDespego(ev) ? "El vuelo ya despegó" : undefined}
-          onClick={() => setModal({ deshabilitar: ev })}>Deshabilitar</button>
+        ev.anulacionSolicitada ? <Etiqueta tono="aviso">Anulación en proceso</Etiqueta> : (
+          <button type="button" className="accion-tabla accion-tabla--peligro" disabled={ev.tipoEscenario === "OPERACION" && yaDespego(ev)} title={ev.tipoEscenario === "OPERACION" && yaDespego(ev) ? "El vuelo ya despegó" : undefined}
+            onClick={() => setModal({ anular: ev })}>Anular</button>
+        )
       ),
     },
   ];
@@ -60,23 +68,23 @@ export default function Eventos() {
   const refrescar = () => { invalidarPaginado("eventos"); invalidarPaginado("planes"); };
 
   return (
-    <PaginaGestion
-      titulo="Eventos sobre Vuelos"
-      descripcion="Cancelaciones, reprogramaciones y reajustes de capacidad de vuelos concretos."
-      acciones={<button type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar eventos</button>}
-    >
+    <section className="gestion__seccion" aria-labelledby="eventos-vuelo">
+      <header>
+        <div>
+          <h2 id="eventos-vuelo">Eventos</h2>
+          <p>Cancelaciones, reprogramaciones y reajustes de capacidad de vuelos concretos.</p>
+        </div>
+        <button type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar eventos</button>
+      </header>
       <BarraFiltros
         onRecargar={tabla.recargar} recargando={tabla.recargando}
         busqueda={tabla.texto} onBusqueda={tabla.cambiarTexto} onBuscar={tabla.aplicarTexto} onLimpiarBusqueda={tabla.limpiarTexto}
         placeholder="Buscar código de evento o plan"
         abierto={panel} onAlternar={() => { setBorrador(tabla.filtros); setPanel((v) => !v); }}
-        activos={activos} onQuitar={() => aplicar(VACIOS)} onLimpiar={() => aplicar(VACIOS)} onAplicar={() => aplicar()}
+        activos={activos} onQuitar={(k) => aplicar({ ...tabla.filtros, [k]: "" })} onLimpiar={() => aplicar(VACIOS)} onAplicar={() => aplicar()}
       >
-        <Campo label="Escenario">
-          <select value={borrador.filtro} onChange={(ev) => setBorrador({ filtro: ev.target.value })}>
-            <option value="">Todos</option><option value="OPERACION">Operación</option><option value="SIMULACION">Simulación</option>
-          </select>
-        </Campo>
+        <Campo label="Escenario" ancho="seg"><Segmentado nombre="Escenario" opciones={FILTRO_ESCENARIO} value={borrador.filtro} onChange={(v) => setBorrador({ ...borrador, filtro: v })} /></Campo>
+        <Campo label="Tipo de evento" ancho="seg"><Segmentado nombre="Tipo de evento" opciones={FILTRO_TIPO} value={borrador.tipo} onChange={(v) => setBorrador({ ...borrador, tipo: v })} /></Campo>
       </BarraFiltros>
       <Tabla columnas={columnas} filas={tabla.filas} cargando={tabla.cargando} vacio="No hay eventos con estos filtros." />
       <Paginador pagina={tabla.pagina} total={tabla.totalPaginas} hayMas={tabla.hayMas} onCambiar={tabla.setPagina} />
@@ -91,22 +99,22 @@ export default function Eventos() {
           }}
         />
       )}
-      {modal?.deshabilitar && (
-        <ConfirmarDeshabilitar
-          titulo={`Deshabilitar el evento ${modal.deshabilitar.codigo}`}
-          descripcion="El evento deja de aplicarse al vuelo y desaparece de la tabla. Solo se permite si el vuelo aún no despegó. No se puede deshacer."
+      {modal?.anular && (
+        <ConfirmarBaja accion="Anular evento"
+          titulo={`Anular el evento ${modal.anular.codigo}`}
+          descripcion="El evento deja de aplicarse al vuelo y sale de la tabla. Si la operación se está replanificando, se anula en cuanto termine. No se puede deshacer, pero puedes registrar otro."
           cambios={[
-            { campo: "Tipo", antes: TIPOS_EVENTO[modal.deshabilitar.tipo]?.[1] ?? modal.deshabilitar.tipo, despues: "Sin efecto" },
-            { campo: "Plan", antes: modal.deshabilitar.codPlan, despues: "Sin cambios" },
+            { campo: "Tipo", antes: TIPOS_EVENTO[modal.anular.tipo]?.[1] ?? modal.anular.tipo, despues: "Sin efecto" },
+            { campo: "Plan", antes: modal.anular.codPlan, despues: "Sin cambios" },
           ]}
           onCerrar={() => setModal(null)}
           onConfirmar={() => {
-            const ev = modal.deshabilitar;
+            const ev = modal.anular;
             setModal(null);
-            conTarea({ titulo: `Deshabilitando el evento ${ev.codigo}`, despues: refrescar }, () => deshabilitarEvento(ev.codigo)).catch(() => {});
+            conTarea({ titulo: `Anulando el evento ${ev.codigo}`, despues: refrescar }, () => anularEvento(ev.codigo)).catch(() => {});
           }} />
       )}
-    </PaginaGestion>
+    </section>
   );
 }
 
@@ -136,7 +144,8 @@ function RegistrarEventosModal({ onCerrar, onListo, onImportar }) {
   const [nueva, setNueva] = useState({ fs: "", hs: "", fl: "", hl: "" });
   const [capacidad, setCapacidad] = useState("");
   const [archivos, setArchivos] = useState([]);
-  const { cupoImportaciones } = useTareas();
+  const { cupoImportaciones, maxImportaciones } = useTareas();
+  const { usuario } = useAuth();
   const [mes, setMes] = useState(hoy.getMonth() + 1);
   const [anio, setAnio] = useState(hoy.getFullYear());
   const [enviando, setEnviando] = useState(false);
@@ -197,7 +206,7 @@ function RegistrarEventosModal({ onCerrar, onListo, onImportar }) {
   };
 
   return (
-    <Modal titulo="Registrar eventos" descripcion="Afectan a un vuelo concreto de un plan." onCerrar={onCerrar} bloqueado={enviando} ancho="ancho"
+    <Modal titulo="Registrar eventos de vuelo" capa={capaLimiteImportaciones(cupoImportaciones, maxImportaciones)}  descripcion="Afectan a un vuelo concreto de un plan." onCerrar={onCerrar} bloqueado={enviando} ancho="ancho"
       pie={<>
         <button type="button" className="boton boton--fantasma" onClick={onCerrar} disabled={enviando}>Cancelar</button>
         <button type="button" className="boton boton--primario" disabled={enviando} onClick={() => (modo === "manual" ? registrar() : importar())}>
@@ -241,7 +250,7 @@ function RegistrarEventosModal({ onCerrar, onListo, onImportar }) {
         </div>
       ) : (
         <>
-          <ZonaArchivo archivos={archivos} onArchivos={setArchivos} max={cupoImportaciones}
+          <ZonaArchivo maxMb={usuario?.esDemo ? 1 : undefined} archivos={archivos} onArchivos={setArchivos} max={cupoImportaciones}
             ayuda="Eventos de simulación. Una línea por evento: DD-ORIG-DEST-HH:MM-HH:MM-TIPO[-HH:MM-HH:MM | -CAPACIDAD] (horas locales)." />
           <OmitirErrores activo={omitirErrores} onChange={setOmitirErrores} />
           <div className="campos">

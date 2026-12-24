@@ -98,6 +98,7 @@ public class G4DController {
 
     // Solo se sirven archivos dentro de la carpeta 'exports' (evita leer/borrar archivos arbitrarios del server)
     private Path resolverExportacion(FileRequest request) {
+        g4dService.validarDuenioDeReporte(request.getNombre());
         Path base = Paths.get("exports").toAbsolutePath().normalize();
         String nombre = (request.getNombre() != null) ? request.getNombre() : "";
         Path ruta = base.resolve(nombre).normalize();
@@ -166,6 +167,7 @@ public class G4DController {
     // Envía el reporte por correo en segundo plano; el resultado llega por /topic/exportation-send-status-<id>
     @PostMapping("/exportation-send")
     public ResponseEntity<GenericResponse> enviarExportacion(@RequestBody ReportSendRequest request) {
+        g4dService.validarDuenioDeReporte(request.getNombre());
         return ResponseEntity.ok(envioReporteService.iniciarEnvio(request.getNombre(), request.getCorreo()));
     }
 

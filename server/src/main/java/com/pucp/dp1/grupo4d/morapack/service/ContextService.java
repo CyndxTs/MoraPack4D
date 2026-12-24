@@ -6,6 +6,7 @@
 
 package com.pucp.dp1.grupo4d.morapack.service;
 
+import com.pucp.dp1.grupo4d.morapack.util.Espacio;
 import com.pucp.dp1.grupo4d.morapack.adapter.*;
 import com.pucp.dp1.grupo4d.morapack.algorithm.Problematica;
 import com.pucp.dp1.grupo4d.morapack.algorithm.Solucion;
@@ -49,11 +50,15 @@ public class ContextService {
     private final UsuarioService usuarioService;
     private final ParametrosMapper parametrosMapper;
     private final ReportePdfService reportePdfService;
+    private final EventoService eventoService;
+    private final EventoAdapter eventoAdapter;
+    private final EventoAeropuertoService eventoAeropuertoService;
 
     public ContextService(VueloAdapter vueloAdapter, VueloService vueloService, RutaAdapter rutaAdapter, RutaService rutaService,
                           PedidoAdapter pedidoAdapter, PedidoService pedidoService, SegmentacionAdapter segmentacionAdapter, SegmentacionService segmentacionService,
                           LoteService loteService, LoteAdapter loteAdapter, AeropuertoAdapter aeropuertoAdapter, AeropuertoService aeropuertoService,
-                          RegistroAdapter registroAdapter, RegistroService registroService, PlanService planService, PlanAdapter planAdapter, UsuarioAdapter usuarioAdapter, UsuarioService usuarioService, ParametrosMapper parametrosMapper, ReportePdfService reportePdfService) {
+                          RegistroAdapter registroAdapter, RegistroService registroService, PlanService planService, PlanAdapter planAdapter, UsuarioAdapter usuarioAdapter, UsuarioService usuarioService, ParametrosMapper parametrosMapper, ReportePdfService reportePdfService,
+                          EventoService eventoService, EventoAdapter eventoAdapter, EventoAeropuertoService eventoAeropuertoService) {
         this.vueloAdapter = vueloAdapter;
         this.vueloService = vueloService;
         this.rutaAdapter = rutaAdapter;
@@ -74,20 +79,15 @@ public class ContextService {
         this.usuarioService = usuarioService;
         this.parametrosMapper = parametrosMapper;
         this.reportePdfService = reportePdfService;
-    }
-
-    @Transactional
-    public Problematica getUpdatedProblematic(String idTransaccion, Problematica problematica, boolean esSimulacion, ParametrosDTO parametros,
-                                              LocalDateTime inicioDePlanificacion, LocalDateTime finDePlanificacion, LocalDateTime umbralDeReplanificacion,
-                                              LocalDateTime instanteDeProcesamiento, TipoEscenario tipoEscenario) {
-        return this.getUpdatedProblematic(idTransaccion, problematica, esSimulacion, parametros, inicioDePlanificacion, finDePlanificacion,
-                                          umbralDeReplanificacion, instanteDeProcesamiento, tipoEscenario, null);
+        this.eventoService = eventoService;
+        this.eventoAdapter = eventoAdapter;
+        this.eventoAeropuertoService = eventoAeropuertoService;
     }
 
     // finDeSimulacion: solo simulación. Al iniciarla se toma una foto fija de aeropuertos, planes (con sus eventos de
     // simulación) y pedidos de todo su rango; lo que se registre después en la BD ya no le afecta.
     @Transactional
-    public Problematica getUpdatedProblematic(String idTransaccion, Problematica problematica, boolean esSimulacion, ParametrosDTO parametros,
+    public Problematica getUpdatedProblematic(String idTransaccion, String espacio, Problematica problematica, boolean esSimulacion, ParametrosDTO parametros,
                                               LocalDateTime inicioDePlanificacion, LocalDateTime finDePlanificacion, LocalDateTime umbralDeReplanificacion,
                                               LocalDateTime instanteDeProcesamiento, TipoEscenario tipoEscenario, LocalDateTime finDeSimulacion) {
         // En simulación la problemática vive en RAM entre bloques; en operación se reconstruye desde BD cada vez
@@ -98,6 +98,7 @@ public class ContextService {
         }
         // El id se fija antes de cargar: los pools de los adapters se indexan por transacción
         problematica.idTransaccion = idTransaccion;
+        problematica.espacio = espacio;
         // El escenario y la ventana se fijan ANTES de cargar (los eventos de los planes se filtran por escenario)
         problematica.inicioDePlanificacion = inicioDePlanificacion;
         problematica.finDePlanificacion = finDePlanificacion;
@@ -106,9 +107,9 @@ public class ContextService {
         problematica.tipoEscenario = tipoEscenario.toString().toUpperCase();
         if(esNueva) {
             long t0 = System.currentTimeMillis();
-            problematica.cargarAeropuertos(aeropuertoService, aeropuertoAdapter);
+            problematica.cargarAeropuertos(aeropuertoService, aeropuertoAdapter, registroService, registroAdapter, eventoAeropuertoService.estados(espacio, tipoEscenario));
             long t1 = System.currentTimeMillis();
-            problematica.cargarPlanes(planService, planAdapter);
+            problematica.cargarPlanes(planService, planAdapter, eventoService, eventoAdapter);
             System.out.printf("[~] CATÁLOGO CARGADO EN %d ms (aeropuertos %d ms, planes %d ms)%n", System.currentTimeMillis() - t0, t1 - t0, System.currentTimeMillis() - t1);
         }
         if(esSimulacion) {
@@ -119,6 +120,7 @@ public class ContextService {
                 // los desalojados puedan liberarse de la RAM.
                 pedidoAdapter.liberarPool(problematica.idTransaccion);
             }
+            problematica.aplicarCambiosDeSede(umbralDeReplanificacion);
             problematica.liberarPedidosDeLaFoto();
         } else {
             problematica.cargarClientes(usuarioService, usuarioAdapter);
@@ -168,7 +170,7 @@ public class ContextService {
         }
         // Pedidos & Segmentaciones & Lotes
         for (Pedido pedido : solucion.getPedidosAtendidos()) {
-            PedidoEntity pedidoEntity = pedidoAdapter.toEntity(idTransaccion, pedido, TipoEscenario.OPERACION.toString().toUpperCase());
+            PedidoEntity pedidoEntity = pedidoAdapter.toEntity(idTransaccion, pedido, TipoEscenario.OPERACION.toString().toUpperCase(), (problematica != null) ? problematica.espacio : Espacio.REAL);
             if(pedidoEntity != null) {
                 pedidoService.save(pedidoEntity);
                 System.out.println("[*] PEDIDO: " + pedidoEntity.getCodigo());
@@ -218,9 +220,10 @@ public class ContextService {
             long plazoMaximoEnMinutos = 1440L * Math.max(problematica.maxDiasDeEntregaIntracontinental, problematica.maxDiasDeEntregaIntercontinental);
             for (Pedido pedido : solucion.getPedidosNoAtendidos().keySet()) {
                 if (!pedido.getFechaHoraGeneracion().plusMinutes(plazoMaximoEnMinutos).isBefore(problematica.umbralDeReplanificacion)) continue;
-                PedidoEntity pedidoEntity = pedidoService.findByUniqueAttributes(pedido.getCodigo(), TipoEscenario.OPERACION.toString()).orElse(null);
+                PedidoEntity pedidoEntity = pedidoService.findByUniqueAttributes(pedido.getCodigo(), TipoEscenario.OPERACION.toString(), problematica.espacio).orElse(null);
                 if (pedidoEntity == null || pedidoEntity.getEstado() != EstadoPedido.ACTIVO) continue;
                 pedidoEntity.setEstado(EstadoPedido.CANCELADO_POR_ERROR);
+                pedidoEntity.setFechaHoraCancelacion(java.time.LocalDateTime.now());
                 for (SegmentacionEntity segmentacionEntity : pedidoEntity.getSegmentaciones()) {
                     for (LoteEntity loteEntity : segmentacionEntity.getLotes()) {
                         loteEntity.getRegistros().forEach(r -> r.setSigueVigente(false));

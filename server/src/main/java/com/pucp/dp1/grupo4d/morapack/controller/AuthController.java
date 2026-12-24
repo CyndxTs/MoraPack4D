@@ -6,6 +6,7 @@
 
 package com.pucp.dp1.grupo4d.morapack.controller;
 
+import com.pucp.dp1.grupo4d.morapack.model.dto.request.AccountDeletionRequest;
 import com.pucp.dp1.grupo4d.morapack.model.dto.request.*;
 import com.pucp.dp1.grupo4d.morapack.model.dto.response.AuthenticationResponse;
 import com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse;
@@ -87,5 +88,20 @@ public class AuthController {
     @PostMapping("/mi-cuenta/contrasenia")
     public ResponseEntity<AuthenticationResponse> cambiarContrasenia(@RequestBody PasswordChangeRequest request) {
         return ResponseEntity.ok(authService.cambiarContrasenia(request));
+    }
+
+    @PostMapping("/mi-cuenta/eliminar/codigo")
+    public ResponseEntity<AuthenticationResponse> solicitarCodigoDeEliminacion() {
+        return ResponseEntity.ok(authService.solicitarCodigoDeEliminacion());
+    }
+
+    @PostMapping("/mi-cuenta/eliminar")
+    public ResponseEntity<AuthenticationResponse> eliminarCuenta(@RequestBody AccountDeletionRequest request) {
+        return ResponseEntity.ok(authService.eliminarCuenta(request));
+    }
+
+    @PostMapping("/mi-cuenta/reactivar")
+    public ResponseEntity<AuthenticationResponse> reactivarCuenta() {
+        return ResponseEntity.ok(authService.reactivarCuenta());
     }
 }

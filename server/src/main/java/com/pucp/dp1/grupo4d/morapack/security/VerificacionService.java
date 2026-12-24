@@ -90,10 +90,11 @@ public class VerificacionService {
         v.setFechaHoraEnvio(ahora);
         v.setFechaHoraExpiracion(ahora.plusMinutes(MINUTOS_VIGENCIA));
         repository.save(v);
-        boolean esRegistro = v.getProposito() == PropositoVerificacion.REGISTRO;
-        correoService.enviarCodigo(v.getCorreo(), codigo,
-                esRegistro ? "Tu código de verificación - MoraPack4D" : "Restablece tu contraseña - MoraPack4D",
-                esRegistro ? "Usa este código para confirmar tu correo y crear tu cuenta." : "Usa este código para restablecer tu contraseña.");
+        switch (v.getProposito()) {
+            case REGISTRO -> correoService.enviarCodigo(v.getCorreo(), codigo, "Tu código de verificación - MoraPack4D", "Usa este código para confirmar tu correo y crear tu cuenta.");
+            case RECUPERACION -> correoService.enviarCodigo(v.getCorreo(), codigo, "Restablece tu contraseña - MoraPack4D", "Usa este código para restablecer tu contraseña.");
+            case ELIMINACION -> correoService.enviarCodigo(v.getCorreo(), codigo, "Elimina tu cuenta - MoraPack4D", "Usa este código para confirmar que quieres eliminar tu cuenta. Si no fuiste tú, ignora este correo.");
+        }
     }
 
     /**

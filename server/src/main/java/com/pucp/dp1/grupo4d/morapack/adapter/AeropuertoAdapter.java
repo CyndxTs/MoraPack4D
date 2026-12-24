@@ -12,6 +12,7 @@ import com.pucp.dp1.grupo4d.morapack.model.entity.AeropuertoEntity;
 import com.pucp.dp1.grupo4d.morapack.model.entity.RegistroEntity;
 import com.pucp.dp1.grupo4d.morapack.service.model.AeropuertoService;
 import org.springframework.stereotype.Component;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -21,21 +22,16 @@ import java.util.Map;
 public class AeropuertoAdapter {
     private final AeropuertoService aeropuertoService;
     private final RegistroAdapter registroAdapter;
-    private final Map<String, Map<String, Aeropuerto>> poolAlgorithm = new HashMap<>();
-    private final Map<String, Map<String, AeropuertoEntity>> poolEntity = new HashMap<>();
+    private final Map<String, Map<String, Aeropuerto>> poolAlgorithm = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, AeropuertoEntity>> poolEntity = new ConcurrentHashMap<>();
 
     public AeropuertoAdapter(RegistroAdapter registroAdapter, AeropuertoService aeropuertoService) {
         this.registroAdapter = registroAdapter;
         this.aeropuertoService = aeropuertoService;
     }
 
+    // El almacén empieza vacío: los registros de la operación los agrega Problematica.cargarAeropuertos, solo los de su espacio
     public Aeropuerto toAlgorithm(String idTransaccion, AeropuertoEntity entity) {
-        return this.toAlgorithm(idTransaccion, entity, true);
-    }
-
-    // conRegistros = false: el almacén empieza vacío (simulación); así no se recorren los registros de la operación
-    // (cada uno arrastra su lote, su ruta y sus vuelos). En operación solo se cargan los registros vigentes.
-    public Aeropuerto toAlgorithm(String idTransaccion, AeropuertoEntity entity, boolean conRegistros) {
         if (poolAlgorithm.containsKey(idTransaccion) && poolAlgorithm.get(idTransaccion).containsKey(entity.getCodigo())) {
             return poolAlgorithm.get(idTransaccion).get(entity.getCodigo());
         }
@@ -50,11 +46,7 @@ public class AeropuertoAdapter {
         algorithm.setLatitud(entity.getLatitudDEC());
         algorithm.setLongitud(entity.getLongitudDEC());
         algorithm.setEsSede(entity.getEsSede());
-        List<Registro> registros = new ArrayList<>();
-        if (conRegistros) {
-            entity.getRegistros().stream().filter(e -> Boolean.TRUE.equals(e.getSigueVigente())).forEach(e -> registros.add(registroAdapter.toAlgorithm(idTransaccion, e)));
-        }
-        algorithm.setRegistros(registros);
+        algorithm.setRegistros(new ArrayList<>());
         if(!poolAlgorithm.containsKey(idTransaccion)) {
             poolAlgorithm.put(idTransaccion, new HashMap<>());
         }

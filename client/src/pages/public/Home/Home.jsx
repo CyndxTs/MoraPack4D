@@ -3,12 +3,15 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../../../auth/AuthContext";
 import { RUTA_INICIO_POR_ROL } from "../../../auth/session";
 import { SEDES } from "../../../data/redMoraPack";
+import FondoEstelas from "../../../components/FondoEstelas/FondoEstelas";
+import { Avion } from "../../../components/FondoEstelas/avion";
+import { useEnVista } from "../../../utils/useEnVista";
 import "./home.scss";
 
-import limaMora from "../../../assets/images/limaMora.png";
+import limaMora from "../../../assets/images/limaMora.webp";
 import bruselasMora from "../../../assets/images/bruselasMora.webp";
 import arzeMora from "../../../assets/images/arzeMora.webp";
-import empresa from "../../../assets/images/moraBanner2.jpeg";
+import empresa from "../../../assets/images/empresaMora.webp";
 
 const Globo = lazy(() => import("../../../components/Globo/Globo"));
 
@@ -23,11 +26,27 @@ const PASOS = [
   ["Lo sigues en el mapa", "Ves cada vuelo en tiempo real y sabes cuándo tu carga llega a destino."],
 ];
 
+const DESARROLLADORES = [["CN", "César Napurí"], ["JS", "Josué Sivincha"], ["JM", "José Moncada"]];
+
+// Iniciales con un avión que las orbita, como en el logo
+function Emblema({ iniciales }) {
+  return (
+    <span className="emblema" aria-hidden="true">
+      <span className="emblema__orbita"><Avion size={15} /></span>
+      <span className="emblema__inicial">{iniciales}</span>
+    </span>
+  );
+}
+
 export default function Home() {
   const { usuario, abrirAuth } = useAuth();
+  const [refProceso, procesoEnVista] = useEnVista();
+  const [refEmpresa, empresaVista] = useEnVista({ unaVez: true });
+  const [refEquipo, equipoEnVista] = useEnVista();
 
   return (
     <div className="portada">
+      <FondoEstelas />
       <section className="hero" aria-labelledby="hero-titulo">
         <div className="hero__globo">
           <Suspense fallback={null}><Globo /></Suspense>
@@ -80,10 +99,17 @@ export default function Home() {
           <div className="seccion__cabecera">
             <h2 id="proceso-titulo">De tu pedido al aterrizaje</h2>
           </div>
-          <ol className="proceso__ruta">
+          {/* En bucle: se enciende el 1, el avión vuela al 2, se enciende, y vuela al 3 */}
+          <ol ref={refProceso} className={`proceso__ruta${procesoEnVista ? " en-vista" : ""}`}>
             {PASOS.map(([titulo, texto], i) => (
-              <li key={titulo} className="proceso__paso">
+              <li key={titulo} className={`proceso__paso proceso__paso--${i + 1}`}>
                 <span className="proceso__nodo" aria-hidden="true">{i + 1}</span>
+                {i < PASOS.length - 1 && (
+                  <span className="proceso__tramo" aria-hidden="true">
+                    <span className="proceso__estela" />
+                    <span className="proceso__vuelo"><Avion size={24} /></span>
+                  </span>
+                )}
                 <h3>{titulo}</h3>
                 <p>{texto}</p>
               </li>
@@ -96,42 +122,55 @@ export default function Home() {
       </section>
 
       <section className="seccion empresa" id="nosotros" aria-labelledby="empresa-titulo">
-        <div className="container empresa__fila">
+        <div ref={refEmpresa} className={`container empresa__fila${empresaVista ? " en-vista" : ""}`}>
           <div className="empresa__texto">
             <h2 id="empresa-titulo">Nuestra empresa</h2>
-            <p>
+            <p className="empresa__lead">
               En MoraPack brindamos soluciones logísticas confiables a través de nuestro producto estrella, el MPE. La puntualidad,
               la transparencia y la confianza son la base de cada entrega.
             </p>
-            <p>
-              Con sedes en Lima, Bruselas y Bakú gestionamos envíos hacia las principales ciudades de América, Asia y Europa.
-              Un sistema de monitoreo en tiempo real y un planificador inteligente optimizan las rutas y cuidan los plazos, y nuestra
-              alianza con Aerolínea PACK asegura vuelos regulares entre ciudades de distintos continentes.
-            </p>
-            <p>
-              Empezamos con operaciones locales, priorizando la eficiencia en los plazos de entrega, y crecimos hasta convertirnos en
-              un socio estratégico en tres continentes.
-            </p>
+            <dl className="empresa__puntos">
+              <div>
+                <dt>Cómo trabajamos</dt>
+                <dd>
+                  Gestionamos envíos hacia las principales ciudades de América, Asia y Europa. Un planificador inteligente optimiza las
+                  rutas y cuida los plazos, y nuestra alianza con Aerolínea PACK asegura vuelos regulares entre continentes.
+                </dd>
+              </div>
+              <div>
+                <dt>De dónde venimos</dt>
+                <dd>
+                  Empezamos con operaciones locales, priorizando la eficiencia en los plazos de entrega, y crecimos hasta convertirnos en
+                  un socio estratégico en tres continentes.
+                </dd>
+              </div>
+            </dl>
           </div>
           <figure className="empresa__foto">
-            <img src={empresa} alt="Equipo de MoraPack preparando envíos" loading="lazy" />
+            <img src={empresa} width="1200" height="900" alt="Trabajador de MoraPack junto a una furgoneta cargada de paquetes" loading="lazy" />
           </figure>
         </div>
       </section>
 
       <section className="seccion equipo" aria-labelledby="equipo-titulo">
-        <div className="container">
+        <div ref={refEquipo} className={`container${equipoEnVista ? " en-vista" : ""}`}>
           <h2 id="equipo-titulo">Nuestro equipo</h2>
           <div className="equipo__tarjeta equipo__tarjeta--inversor">
-            <span className="equipo__inicial" aria-hidden="true">EV</span>
+            <Emblema iniciales="EV" />
             <span className="equipo__rol">Inversionista principal</span>
             <strong>Eduardo Valladares</strong>
             <p>Hizo posible MoraPack.</p>
           </div>
+          {/* Rutas del inversionista a cada desarrollador, con un pulso que las recorre */}
+          <svg className="equipo__rutas" viewBox="0 0 808 72" aria-hidden="true">
+            {["M404 0 C404 44 124 24 124 72", "M404 0 V72", "M404 0 C404 44 684 24 684 72"].map((d) => (
+              <g key={d}><path d={d} className="equipo__ruta" /><path d={d} pathLength="100" className="equipo__pulso" /></g>
+            ))}
+          </svg>
           <ul className="equipo__lista">
-            {[["CN", "César Napurí"], ["JS", "Josué Sivincha"], ["JM", "José Moncada"]].map(([ini, nombre]) => (
+            {DESARROLLADORES.map(([ini, nombre]) => (
               <li key={nombre} className="equipo__tarjeta">
-                <span className="equipo__inicial" aria-hidden="true">{ini}</span>
+                <Emblema iniciales={ini} />
                 <span className="equipo__rol">Desarrollador</span>
                 <strong>{nombre}</strong>
               </li>

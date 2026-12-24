@@ -23,4 +23,8 @@ public class UsuarioDTO implements DTO {
     private Boolean tieneContrasenia;
     // Huso horario del país (horas respecto de UTC): el front muestra las horas en la zona de la sesión
     private Integer husoHorario;
+    private Boolean esDemo;
+    private Boolean enBaja;
+    private String detalleBaja;            // qué espera la baja (listado del administrador)
+    private String fechaHoraEliminacion;   // el cliente pidió eliminar su cuenta: hasta aquí puede reactivarla
 }

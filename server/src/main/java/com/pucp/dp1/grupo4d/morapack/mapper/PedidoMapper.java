@@ -36,8 +36,7 @@ public class PedidoMapper {
         Aeropuerto destino = algorithm.getDestino();
         dto.setCodDestino(destino.getCodigo());
         Segmentacion sVigente = algorithm.obtenerSegementacionVigente();
-        SegmentacionDTO sVigenteDTO = segmentacionMapper.toDTO(sVigente);
-        dto.setSegmentacionVigente(sVigenteDTO);
+        dto.setSegmentacionVigente(sVigente != null ? segmentacionMapper.toDTO(sVigente) : null);
         return dto;
     }
 
@@ -59,6 +58,7 @@ public class PedidoMapper {
             SegmentacionDTO sVigenteDTO = segmentacionMapper.toDTO(sVigente);
             dto.setSegmentacionVigente(sVigenteDTO);
         }
+        dto.setCancelacionSolicitada(entity.getCancelacionSolicitada());
         return dto;
     }
 }

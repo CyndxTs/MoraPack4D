@@ -14,6 +14,7 @@ import com.pucp.dp1.grupo4d.morapack.model.entity.RutaEntity;
 import com.pucp.dp1.grupo4d.morapack.model.entity.SegmentacionEntity;
 import com.pucp.dp1.grupo4d.morapack.service.model.SegmentacionService;
 import org.springframework.stereotype.Component;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -23,8 +24,8 @@ import java.util.Map;
 public class SegmentacionAdapter {
     private final LoteAdapter loteAdapter;
     private final RutaAdapter rutaAdapter;
-    private final Map<String, Map<String, Segmentacion>> poolAlgorithm = new HashMap<>();
-    private final Map<String, Map<String, SegmentacionEntity>> poolEntity = new HashMap<>();
+    private final Map<String, Map<String, Segmentacion>> poolAlgorithm = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, SegmentacionEntity>> poolEntity = new ConcurrentHashMap<>();
     private final SegmentacionService segmentacionService;
 
     public SegmentacionAdapter(LoteAdapter loteAdapter, RutaAdapter rutaAdapter, SegmentacionService segmentacionService, SegmentacionService segmentacionService1) {

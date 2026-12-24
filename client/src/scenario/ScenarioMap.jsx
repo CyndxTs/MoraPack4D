@@ -107,7 +107,7 @@ export default function ScenarioMap({
           <Marker
             key={ap.code}
             position={[ap.lat, ap.lng]}
-            icon={airportIcon(ap.esSede, ap.esSede ? 0 : ap.ocupacion)}
+            icon={airportIcon(ap.esSede, ap.esSede ? 0 : ap.ocupacion, ap.abierto !== false)}
             opacity={atenuado ? 0.3 : 1}
             eventHandlers={{
               mouseover: () => setOpenTooltip({ type: "airport", code: ap.code }),

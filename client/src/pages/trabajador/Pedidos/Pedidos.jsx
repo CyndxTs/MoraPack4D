@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
-  BarraFiltros, Campo, Confirmacion, Etiqueta, IconoMas, Modal, ModoRegistro, OmitirErrores, PaginaGestion, Paginador, Segmentado, Selector, Tabla, ZonaArchivo,
+  BarraFiltros, Campo, Confirmacion, Etiqueta, IconoMas, Modal, ModoRegistro, OmitirErrores, PaginaGestion, Paginador, Segmentado, Selector, Tabla, ZonaArchivo, capaLimiteImportaciones,
 } from "../../../components/Gestion/Gestion";
 import { useTablaServidor } from "../../../paginacion/useTablaServidor";
 import { conTarea } from "../../../tareas/bus";
-import { cancelarPedido, filtrarPedidosPagina, listarClientes, useAeropuertos } from "../../../api/catalogos";
+import { cancelarPedido, filtrarPedidosPagina, listarClientes, obtenerParametros, useAeropuertos } from "../../../api/catalogos";
 import { useTareas } from "../../../tareas/TareasContext";
 import { invalidarPaginado } from "../../../paginacion/usePaginado";
 import { useImportaciones } from "../../../importaciones/ImportacionesContext";
@@ -13,10 +13,12 @@ import { useNotify } from "../../../notifications/NotificationContext";
 import { fechaServerALocal, formatFecha, fromInputs, toInputDate, toInputTime, toServerDateTime } from "../../../utils/fechas";
 import { zonaCorta } from "../../../utils/zona";
 import { TAMANIO_CATALOGO } from "../../../config";
+import { useAuth } from "../../../auth/AuthContext";
 
 const VACIOS = { tipoEscenario: "", codCliente: "", codDestino: "", fueAtendido: "", fecha: "", hora: "" };
 const ESCENARIOS = [{ value: "", label: "Todos" }, { value: "OPERACION", label: "Operación" }, { value: "SIMULACION", label: "Simulación" }];
-const ETIQUETA_ESTADO = { ACTIVO: ["info", "Activo"], CANCELADO_POR_ERROR: ["alerta", "Cancelado por error"] };
+const PLANIFICADO = [{ value: "", label: "Todos" }, { value: "SI", label: "Sí" }, { value: "NO", label: "No" }];
+const ETIQUETA_ESTADO = { ACTIVO: ["info", "Activo"], CANCELADO: ["neutro", "Cancelado"], CANCELADO_POR_ERROR: ["alerta", "No atendido"] };
 
 // El server busca el código con LIKE, filtra cliente con "=", destino con "empieza por" y fecha con ">="
 const aModelo = (f) => ({
@@ -71,11 +73,11 @@ export default function Pedidos() {
     { label: `Generado (${zonaCorta()})`, key: "fechaHoraGeneracion", render: (p) => fechaServerALocal(p.fechaHoraGeneracion) },
     { label: `Plazo (${zonaCorta()})`, key: "fechaHoraExpiracion", render: (p) => (p.fechaHoraExpiracion ? fechaServerALocal(p.fechaHoraExpiracion) : <span className="tenue">—</span>) },
     { label: "Planificado", key: "fueAtendido", render: (p) => (p.fueAtendido ? <Etiqueta tono="ok">Sí</Etiqueta> : <Etiqueta tono="aviso">No</Etiqueta>) },
-    { label: "Estado", key: "estado", render: (p) => { const [t, l] = ETIQUETA_ESTADO[p.estado] ?? ["neutro", p.estado]; return <Etiqueta tono={t}>{l}</Etiqueta>; } },
+    { label: "Estado", key: "estado", render: (p) => { if (p.cancelacionSolicitada) return <Etiqueta tono="aviso">Cancelación en proceso</Etiqueta>; const [t, l] = ETIQUETA_ESTADO[p.estado] ?? ["neutro", p.estado]; return <Etiqueta tono={t}>{l}</Etiqueta>; } },
     {
       label: "", key: "acciones", alinear: "derecha",
-      // Solo pedidos de operación aún no planificados
-      render: (p) => (p.tipoEscenario === "OPERACION" && p.estado === "ACTIVO" && !p.fueAtendido
+      // Lo decide el server: hasta X horas antes de su primer vuelo (Parámetros)
+      render: (p) => (p.cancelable
         ? <button type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ cancelar: p })}>Cancelar</button>
         : null),
     },
@@ -84,7 +86,7 @@ export default function Pedidos() {
   return (
     <PaginaGestion
       titulo="Pedidos"
-      descripcion="Pedidos de operación y de simulación. Los de operación se pueden cancelar mientras aún no estén planificados."
+      descripcion="Pedidos de operación y de simulación. Los de operación se pueden cancelar hasta poco antes de su primer vuelo."
       acciones={<button type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar pedidos</button>}
     >
       <BarraFiltros
@@ -98,16 +100,16 @@ export default function Pedidos() {
         onLimpiar={limpiar}
         onAplicar={() => aplicar()}
       >
-        <Campo label="Escenario"><Segmentado nombre="Escenario" opciones={ESCENARIOS} value={filtros.tipoEscenario} onChange={(v) => set("tipoEscenario", v)} /></Campo>
+        <Campo label="Escenario" ancho="seg"><Segmentado nombre="Escenario" opciones={ESCENARIOS} value={filtros.tipoEscenario} onChange={(v) => set("tipoEscenario", v)} /></Campo>
         <Campo label="Cliente"><input placeholder="Código exacto" value={filtros.codCliente} onChange={(e) => set("codCliente", e.target.value)} /></Campo>
         <Campo label="Destino"><input placeholder="Empieza por, p. ej. SK" value={filtros.codDestino} onChange={(e) => set("codDestino", e.target.value)} /></Campo>
-        <Campo label="Planificado">
-          <select value={filtros.fueAtendido} onChange={(e) => set("fueAtendido", e.target.value)}>
-            <option value="">Todos</option><option value="SI">Sí</option><option value="NO">No</option>
-          </select>
+        <Campo label="Planificado" ancho="seg"><Segmentado nombre="Planificado" opciones={PLANIFICADO} value={filtros.fueAtendido} onChange={(v) => set("fueAtendido", v)} /></Campo>
+        <Campo label={`Generado desde (${zonaCorta()})`} ancho="par">
+          <div className="campo__par">
+            <input type="date" aria-label="Fecha" value={filtros.fecha} onChange={(e) => set("fecha", e.target.value)} />
+            <input type="time" aria-label="Hora" value={filtros.hora} onChange={(e) => set("hora", e.target.value)} disabled={!filtros.fecha} />
+          </div>
         </Campo>
-        <Campo label={`Generado desde (${zonaCorta()})`}><input type="date" value={filtros.fecha} onChange={(e) => set("fecha", e.target.value)} /></Campo>
-        <Campo label="Hora"><input type="time" value={filtros.hora} onChange={(e) => set("hora", e.target.value)} disabled={!filtros.fecha} /></Campo>
       </BarraFiltros>
 
       <Tabla columnas={columnas} filas={tabla.filas} cargando={tabla.cargando} vacio="No hay pedidos con estos filtros." />
@@ -127,7 +129,7 @@ export default function Pedidos() {
       {modal?.cancelar && (
         <Confirmacion
           titulo={`Cancelar el pedido ${modal.cancelar.codigo}`}
-          mensaje="Solo se puede cancelar mientras aún no esté planificado. El pedido deja de aparecer en la tabla. Esta acción no se puede deshacer."
+          mensaje="El espacio que tenía en los vuelos queda libre y el pedido deja de aparecer en la tabla. Si la operación se está replanificando, se cancela en cuanto termine. No se puede deshacer."
           accion="Cancelar pedido"
           peligro
           onCerrar={() => setModal(null)}
@@ -148,9 +150,11 @@ function RegistrarPedidosModal({ onCerrar, onListo, onImportar }) {
   const [modo, setModo] = useState("manual");
   const [escenario, setEscenario] = useState("OPERACION");
   const { datos: aeropuertos } = useAeropuertos({ onError: (e) => notify("danger", e.message) });
-  const { cupoImportaciones } = useTareas();
+  const { cupoImportaciones, maxImportaciones } = useTareas();
+  const { usuario } = useAuth();
   const [omitirErrores, setOmitirErrores] = useState(false);
   const [clientes, setClientes] = useState([]);
+  const [maximo, setMaximo] = useState(999);
   const [codCliente, setCodCliente] = useState(null);
   const [codClienteSim, setCodClienteSim] = useState("");
   const [codDestino, setCodDestino] = useState(null);
@@ -163,7 +167,11 @@ function RegistrarPedidosModal({ onCerrar, onListo, onImportar }) {
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    listarClientes(0, TAMANIO_CATALOGO).then(setClientes).catch(() => {});
+    listarClientes(0, TAMANIO_CATALOGO).then((lista) => {
+      setClientes(lista);
+      if (lista.length === 1) setCodCliente(lista[0].codigo); // en la demo solo hay un cliente
+    }).catch(() => {});
+    obtenerParametros().then((p) => setMaximo(p?.maxProductosPedido ?? 999)).catch(() => {});
   }, []);
 
   const opcionesAeropuertos = useMemo(() => aeropuertos.map((a) => ({ value: a.codigo, label: `${a.codigo} · ${a.ciudad}`, detalle: a.esSede ? "Sede" : a.pais })), [aeropuertos]);
@@ -177,7 +185,7 @@ function RegistrarPedidosModal({ onCerrar, onListo, onImportar }) {
     if (!cliente) return setError(esOperacion ? "Elige el cliente." : "Escribe el código del cliente simulado.");
     if (!esOperacion && !/^\d{7}$/.test(cliente)) return setError("El cliente simulado es un código de 7 dígitos, p. ej. 0000102.");
     if (!codDestino) return setError("Elige el destino.");
-    if (!Number.isInteger(n) || n < 1 || n > 999) return setError("La cantidad debe estar entre 1 y 999.");
+    if (!Number.isInteger(n) || n < 1 || n > maximo) return setError(`La cantidad debe estar entre 1 y ${maximo}.`);
     const generacion = esOperacion ? Date.now() : fromInputs(fecha, hora);
     if (generacion == null) return setError("Indica la fecha y hora de generación.");
     setEnviando(true);
@@ -200,6 +208,7 @@ function RegistrarPedidosModal({ onCerrar, onListo, onImportar }) {
 
   return (
     <Modal
+      capa={capaLimiteImportaciones(cupoImportaciones, maxImportaciones)}
       titulo="Registrar pedidos"
       descripcion="Operación: uno a uno. Simulación: uno a uno o por archivo."
       onCerrar={onCerrar}
@@ -231,7 +240,7 @@ function RegistrarPedidosModal({ onCerrar, onListo, onImportar }) {
           <Campo req label="Destino">
             <Selector opciones={opcionesAeropuertos} value={codDestino} onChange={setCodDestino} placeholder="Busca un aeropuerto" />
           </Campo>
-          <Campo req label="Cantidad de paquetes" hint="Entre 1 y 999">
+          <Campo req label="Cantidad de paquetes" hint={`Entre 1 y ${maximo}`}>
             <input inputMode="numeric" maxLength={3} value={cantidad} onChange={(e) => /^\d*$/.test(e.target.value) && setCantidad(e.target.value)} />
           </Campo>
           {esOperacion ? (
@@ -249,6 +258,7 @@ function RegistrarPedidosModal({ onCerrar, onListo, onImportar }) {
       ) : (
         <>
           <ZonaArchivo
+            maxMb={usuario?.esDemo ? 1 : undefined}
             archivos={archivos}
             onArchivos={setArchivos}
             max={cupoImportaciones}

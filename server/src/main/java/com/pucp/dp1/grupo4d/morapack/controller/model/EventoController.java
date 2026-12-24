@@ -6,6 +6,9 @@
 
 package com.pucp.dp1.grupo4d.morapack.controller.model;
 
+import com.pucp.dp1.grupo4d.morapack.service.ProcesosService;
+import com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse;
+import com.pucp.dp1.grupo4d.morapack.model.dto.request.UserCodeRequest;
 import com.pucp.dp1.grupo4d.morapack.model.dto.request.ListRequest;
 import com.pucp.dp1.grupo4d.morapack.model.dto.response.ListResponse;
 import com.pucp.dp1.grupo4d.morapack.service.model.EventoService;
@@ -16,8 +19,10 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/eventos")
 public class EventoController {
     private final EventoService eventoService;
+    private final ProcesosService procesosService;
 
-    public EventoController(EventoService eventoService) {
+    public EventoController(EventoService eventoService, ProcesosService procesosService) {
+        this.procesosService = procesosService;
         this.eventoService = eventoService;
     }
 
@@ -40,7 +45,7 @@ public class EventoController {
     }
 
     @PostMapping("/deshabilitar")
-    public ResponseEntity<com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse> deshabilitar(@RequestBody com.pucp.dp1.grupo4d.morapack.model.dto.request.UserCodeRequest request) {
-        return ResponseEntity.ok(eventoService.deshabilitar(request.getCodigo()));
+    public ResponseEntity<GenericResponse> anular(@RequestBody UserCodeRequest request) {
+        return ResponseEntity.ok(procesosService.anularEventoDeVuelo(request.getCodigo()));
     }
 }

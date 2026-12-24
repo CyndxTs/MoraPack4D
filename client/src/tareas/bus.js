@@ -44,11 +44,12 @@ export async function conReintentos(fn, { onIntento, onAceptada, cancelada } = {
 // 'reintentable: false' si quien llama necesita el resultado en su propio flujo.
 // Con error queda en el panel con "Reintentar" y la X (cancelar). Devuelve lo que devuelva 'fn' (y relanza el error).
 export async function conTarea(opciones, fn) {
-  const { id = nuevaClave("accion"), titulo, detalle, tituloOk, tituloError, despues, reintentable = true } = opciones;
+  // 'tipo' (p. ej. "exportacion") sirve para contarla entre las tareas en curso al cerrar sesión
+  const { id = nuevaClave("accion"), titulo, detalle, tituloOk, tituloError, despues, reintentable = true, tipo } = opciones;
   let cancelada = false;
   const cancelar = () => { cancelada = true; quitarTarea(id); };
   const reintentar = reintentable ? () => { conTarea({ ...opciones, id }, fn).catch(() => {}); } : null;
-  ponerTarea(id, { titulo, detalle, estado: "cargando", intento: 1, cancelar, reintentar: null });
+  ponerTarea(id, { titulo, detalle, tipo, estado: "cargando", intento: 1, cancelar, reintentar: null });
   try {
     const r = await conReintentos(fn, {
       cancelada: () => cancelada,
@@ -66,3 +67,8 @@ export async function conTarea(opciones, fn) {
     throw e;
   }
 }
+
+// Tras pedir una baja o un evento: el panel consulta al server qué quedó en proceso
+export const revisarProcesos = () => emitir("procesos");
+// Se deshizo: deja de mostrarse sin anunciarla como terminada
+export const olvidarProceso = (clave) => emitir("proceso-olvidar", clave);

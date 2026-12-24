@@ -18,6 +18,7 @@ public class PaisMapper {
         dto.setNombre(entity.getNombre());
         dto.setHusoHorario(entity.getHusoHorario());
         dto.setContinente(entity.getContinente().getNombre());
+        dto.setEstado(entity.getEstado().toString());
         return dto;
     }
 }

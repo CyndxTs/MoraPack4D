@@ -1,26 +1,80 @@
 import React, { useEffect, useMemo } from "react";
-import { Bar, BarChart, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { calcularVista } from "../../../scenario/vista";
-import { formatFecha } from "../../../utils/fechas";
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, LabelList, Line, LineChart, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { COLOR_NIVEL, useAlertas } from "../../../scenario/alertas";
+import { formatFecha, formatHora } from "../../../utils/fechas";
 import { zonaCorta } from "../../../utils/zona";
-import { formatPercent } from "../../../utils/format";
+import { cargaPorHora, evolucionDeMedidas, llenadoDeVuelos, observaciones, pedidosPorEstado, registradosYEntregados } from "./datosDashboard";
 import "./dashboard.scss";
 
-const COLOR_NIVEL = (ratio) => (ratio >= 0.8 ? "#FF6B7A" : ratio >= 0.5 ? "#eab308" : "#22c55e");
+const MEDIDAS = [
+  { clave: "ocupacion", nombre: "Ocupación de rutas", ayuda: "Espacio usado en los vuelos del plan. Más es mejor.", mejor: 1, color: "#3B8EEA" },
+  { clave: "plazo", nombre: "Plazo utilizado", ayuda: "Parte del plazo de entrega que se consume. Menos es mejor.", mejor: -1, color: "#D98A1F" },
+  { clave: "desviacion", nombre: "Desviación espacial", ayuda: "Distancia de más frente a la línea recta. Menos es mejor.", mejor: -1, color: "#9B7BEA" },
+];
+const RECALCULO_MS = 60000; // los gráficos se rehacen cada minuto del reloj (simulado o real) y no en cada tic
+const EJE = { fontSize: 11, fill: "#7487B3" };
+const pct = (v) => (v == null ? "—" : `${v.toFixed(1)} %`);
+const entero = (v) => Number(v).toLocaleString("es-PE");
+const diaHora = (ms) => formatFecha(ms).replace(/\/\d{4}/, "");
 
-function Kpi({ label, value, hint, tono }) {
+function Globo({ active, payload, label, titulo = formatFecha, formato = entero }) {
+  if (!active || !payload?.length) return null;
   return (
-    <div className={`dash-kpi ${tono ? `dash-kpi--${tono}` : ""}`}>
-      <span className="dash-kpi-label">{label}</span>
-      <span className="dash-kpi-value">{value}</span>
-      {hint && <span className="dash-kpi-hint">{hint}</span>}
+    <div className="dash-globo">
+      <strong>{titulo(label)}</strong>
+      {payload.map((p) => <span key={p.dataKey}><i style={{ background: p.color ?? p.fill }} />{p.name}<b>{formato(p.value)}</b></span>)}
     </div>
   );
 }
 
+const Leyenda = ({ series }) => <ul className="dash-leyenda">{series.map((s) => <li key={s.nombre}><i style={{ background: s.color }} />{s.nombre}</li>)}</ul>;
+
+function Tarjeta({ titulo, nota, vacio, ancha, children }) {
+  return (
+    <section className={`dash-card${ancha ? " dash-card--ancha" : ""}`}>
+      <h4>{titulo}</h4>
+      {nota && <p className="dash-note">{nota}</p>}
+      {vacio ? <p className="dash-empty">{vacio}</p> : children}
+    </section>
+  );
+}
+
+// Medida principal: valor, cambio frente al plan anterior y su tendencia
+function Medida({ m, puntos }) {
+  const validos = puntos.filter((p) => p[m.clave] != null);
+  const ultimo = puntos.length ? puntos[puntos.length - 1][m.clave] : null;
+  const anterior = ultimo != null && validos.length > 1 ? validos[validos.length - 2][m.clave] : null;
+  const cambio = anterior != null ? ultimo - anterior : null;
+  const igual = cambio != null && Math.abs(cambio) < 0.05;
+  const mejora = cambio != null && cambio * m.mejor > 0;
+  return (
+    <section className="dash-medida">
+      <h4>{m.nombre}</h4>
+      <div className="dash-medida__fila">
+        <strong>{pct(ultimo)}</strong>
+        {validos.length > 1 && (
+          <div className="dash-medida__tendencia" aria-hidden="true">
+            <ResponsiveContainer width="100%" height={40}>
+              <LineChart data={validos} margin={{ top: 4, right: 4, left: 4, bottom: 4 }}>
+                <YAxis hide domain={["dataMin", "dataMax"]} />
+                <Line dataKey={m.clave} stroke={m.color} strokeWidth={2} dot={false} isAnimationActive={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </div>
+      <p className={`dash-medida__cambio${cambio == null || igual ? "" : mejora ? " is-mejor" : " is-peor"}`}>
+        {cambio == null ? "Sin un plan anterior para comparar" : igual ? "Igual que el plan anterior"
+          : `${cambio > 0 ? "▲ +" : "▼ −"}${Math.abs(cambio).toFixed(1)} puntos, ${mejora ? "mejor" : "peor"} que el plan anterior`}
+      </p>
+      <p className="dash-note">{m.ayuda}</p>
+    </section>
+  );
+}
+
 /**
- * Dashboard de Estado (operación o simulación): métricas calculadas en el cliente con el escenario acumulado,
- * la alerta de colapso (si la hay) y las acciones del reporte.
+ * Dashboard de Estado (operación o simulación): las tres medidas del plan, cómo se mueve la carga y las observaciones
+ * (cuántos pedidos tuvieron problemas, por motivo), más la alerta de colapso (si la hay) y las acciones del reporte.
  *  - subtitulo: texto bajo el título · alerta: { titulo, mensaje } del colapso · acciones: botones del pie
  */
 export default function DashboardModal({ escenario, nowMs, onClose, subtitulo, alerta, acciones, textoCerrar = "Cerrar" }) {
@@ -30,24 +84,25 @@ export default function DashboardModal({ escenario, nowMs, onClose, subtitulo, a
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
-  const vista = useMemo(() => calcularVista(escenario, nowMs), [escenario, nowMs]);
-  const m = escenario.metricas;
+  const alertas = useAlertas();
+  const ahora = Math.floor(nowMs / RECALCULO_MS) * RECALCULO_MS;
+  const hora = Math.floor(nowMs / 3600000) * 3600000;
 
-  const aeropuertosMasOcupados = useMemo(
-    () => vista.airports
-      .filter((a) => !a.esSede && a.capacidad > 0 && a.stockActual > 0)
-      .sort((a, b) => b.ocupacion - a.ocupacion)
-      .slice(0, 8)
-      .map((a) => ({ codigo: a.code, ocupacion: Math.round(a.ocupacion * 1000) / 10, ratio: a.ocupacion })),
-    [vista.airports]
-  );
+  const medidas = useMemo(() => evolucionDeMedidas(escenario), [escenario]);
+  const estados = useMemo(() => pedidosPorEstado(escenario, ahora, alertas.horasLimite), [escenario, ahora, alertas.horasLimite]);
+  const acumulado = useMemo(() => registradosYEntregados(escenario, hora), [escenario, hora]);
+  const carga = useMemo(() => cargaPorHora(escenario, hora), [escenario, hora, alertas]); // eslint-disable-line react-hooks/exhaustive-deps
+  const llenado = useMemo(() => llenadoDeVuelos(escenario, ahora), [escenario, ahora]);
+  const obs = useMemo(() => observaciones(escenario), [escenario]);
 
-  const pedidos = [
-    { nombre: "En proceso", valor: vista.orders.enProceso.length, color: "#78C6FF" },
-    { nombre: "Entregados", valor: vista.orders.entregados.length, color: "#39D98A" },
-    { nombre: "No atendidos", valor: escenario.noAtendidos.length, color: "#FF6B7A" },
-  ];
-  const hayPedidos = pedidos.some((p) => p.valor > 0);
+  const totalPedidos = estados.reduce((s, e) => s + e.valor, 0);
+  const hayMedidas = medidas.some((p) => p.plazo != null);
+  const ejeTiempo = <XAxis dataKey="ms" type="number" domain={["dataMin", "dataMax"]} tickFormatter={diaHora} tick={EJE} tickLine={false} axisLine={{ stroke: "#22356A" }} minTickGap={36} />;
+  const ejeHora = <XAxis dataKey="ms" tickFormatter={formatHora} tick={EJE} tickLine={false} axisLine={{ stroke: "#22356A" }} minTickGap={28} />;
+  const ejeY = (extra) => <YAxis tick={EJE} tickLine={false} axisLine={false} width={44} {...extra} />;
+  const rejilla = <CartesianGrid vertical={false} stroke="rgba(120, 150, 220, 0.14)" />;
+  const marcaAhora = <ReferenceLine x={hora} stroke="#A7B6DA" strokeDasharray="4 4" label={{ value: "Ahora", position: "insideTopRight", fill: "#A7B6DA", fontSize: 11 }} />;
+  const margen = { top: 10, right: 12, left: 0, bottom: 0 };
 
   return (
     <div className="dash-overlay" onClick={onClose}>
@@ -61,7 +116,7 @@ export default function DashboardModal({ escenario, nowMs, onClose, subtitulo, a
                 : "Aún no hay una planificación desde que el server arrancó.")}
             </span>
           </div>
-          <button className="dash-close" onClick={onClose} title="Cerrar">✕</button>
+          <button type="button" className="dash-close" onClick={onClose} aria-label="Cerrar">✕</button>
         </header>
 
         {alerta && (
@@ -71,82 +126,111 @@ export default function DashboardModal({ escenario, nowMs, onClose, subtitulo, a
           </section>
         )}
 
-        <section className="dash-kpis">
-          <Kpi label="Pedidos en proceso" value={vista.orders.enProceso.length} />
-          <Kpi label="Pedidos entregados" value={vista.orders.entregados.length} tono="ok" />
-          <Kpi label="No atendidos" value={escenario.noAtendidos.length} tono={escenario.noAtendidos.length ? "danger" : null} />
-          <Kpi label="Vuelos en el aire" value={vista.activeFlights.length} hint={`${vista.upcomingFlights.length} próximos`} />
-          <Kpi label="Ocupación de flota" value={`${vista.fleet.percentage.toFixed(1)}%`} hint={`${vista.fleet.totalOccupied} / ${vista.fleet.totalMax} u.`} />
-          <Kpi label="Aeropuertos con carga" value={vista.airports.filter((a) => !a.esSede && a.stockActual > 0).length} />
-        </section>
+        <div className="dash-medidas">{MEDIDAS.map((m) => <Medida key={m.clave} m={m} puntos={medidas} />)}</div>
 
-        <section className="dash-grid">
-          <div className="dash-card">
-            <h4>Aeropuertos más ocupados</h4>
-            {aeropuertosMasOcupados.length === 0 ? (
-              <p className="dash-empty">Sin carga en aeropuertos en este momento.</p>
-            ) : (
-              <ResponsiveContainer width="100%" height={220}>
-                <BarChart data={aeropuertosMasOcupados} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
-                  <XAxis dataKey="codigo" tick={{ fontSize: 11 }} />
-                  <YAxis unit="%" tick={{ fontSize: 11 }} domain={[0, 100]} />
-                  <Tooltip formatter={(v) => `${v}%`} />
-                  <Bar dataKey="ocupacion" name="Ocupación" radius={[4, 4, 0, 0]}>
-                    {aeropuertosMasOcupados.map((a) => <Cell key={a.codigo} fill={COLOR_NIVEL(a.ratio)} />)}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            )}
-          </div>
+        <div className="dash-grid">
+          <Tarjeta titulo="Evolución de las medidas" nota="Una marca por cada planificación." vacio={hayMedidas ? null : "Aparecerá cuando haya un plan con pedidos."}>
+            <Leyenda series={MEDIDAS} />
+            <ResponsiveContainer width="100%" height={220}>
+              <LineChart data={medidas} margin={margen}>
+                {rejilla}{ejeTiempo}{ejeY({ unit: " %", width: 52 })}
+                <Tooltip content={<Globo formato={pct} />} />
+                {MEDIDAS.map((m) => <Line key={m.clave} dataKey={m.clave} name={m.nombre} stroke={m.color} strokeWidth={2} dot={medidas.length < 12 ? { r: 4, fill: m.color, stroke: "#0C1631", strokeWidth: 2 } : false} activeDot={{ r: 5 }} isAnimationActive={false} />)}
+              </LineChart>
+            </ResponsiveContainer>
+          </Tarjeta>
 
-          <div className="dash-card">
-            <h4>Pedidos</h4>
-            {!hayPedidos ? (
-              <p className="dash-empty">No hay pedidos en la ventana de operación.</p>
-            ) : (
-              <div className="dash-pie">
-                <ResponsiveContainer width="55%" height={200}>
+          <Tarjeta titulo="Pedidos por estado" vacio={totalPedidos ? null : "No hay pedidos en este momento."}>
+            <div className="dash-pie">
+              <div className="dash-pie__dona">
+                <ResponsiveContainer width="100%" height={200}>
                   <PieChart>
-                    <Pie data={pedidos} dataKey="valor" nameKey="nombre" innerRadius={45} outerRadius={80} paddingAngle={2}>
-                      {pedidos.map((p) => <Cell key={p.nombre} fill={p.color} />)}
+                    <Pie data={estados} dataKey="valor" nameKey="nombre" innerRadius={62} outerRadius={88} paddingAngle={estados.length > 1 ? 2 : 0} stroke="none" isAnimationActive={false}>
+                      {estados.map((p) => <Cell key={p.nombre} fill={p.color} />)}
                     </Pie>
-                    <Tooltip />
+                    <Tooltip content={<Globo titulo={() => "Pedidos"} />} />
                   </PieChart>
                 </ResponsiveContainer>
-                <ul className="dash-legend">
-                  {pedidos.map((p) => (
-                    <li key={p.nombre}><span style={{ background: p.color }} />{p.nombre}<strong>{p.valor}</strong></li>
-                  ))}
-                </ul>
+                <span className="dash-pie__total"><strong>{entero(totalPedidos)}</strong>pedidos</span>
               </div>
-            )}
-          </div>
+              <ul className="dash-legend">
+                {estados.map((p) => <li key={p.nombre}><span style={{ background: p.color }} />{p.nombre}<strong>{entero(p.valor)}</strong></li>)}
+              </ul>
+            </div>
+          </Tarjeta>
 
-          <div className="dash-card">
-            <h4>Calidad de la planificación</h4>
-            <div className="dash-metric"><span>Utilización temporal</span><strong>{formatPercent(m?.utilizacionTemporal)}</strong></div>
-            <div className="dash-metric"><span>Desviación espacial</span><strong>{formatPercent(m?.desviacionEspacial)}</strong></div>
-            <div className="dash-metric"><span>Disposición operacional</span><strong>{formatPercent(m?.disposicionOperacional)}</strong></div>
-            <p className="dash-note">Promedios de la última solución del algoritmo (menor es mejor).</p>
-          </div>
+          <Tarjeta titulo="Pedidos registrados y entregados" nota="Total acumulado. La distancia entre ambas líneas es lo que falta entregar." vacio={acumulado.length > 1 ? null : "Aparecerá cuando haya pedidos de al menos una hora."}>
+            <Leyenda series={[{ nombre: "Registrados", color: "#3B8EEA" }, { nombre: "Entregados", color: "#D98A1F" }]} />
+            <ResponsiveContainer width="100%" height={220}>
+              <LineChart data={acumulado} margin={margen}>
+                {rejilla}{ejeTiempo}{ejeY({ allowDecimals: false })}
+                <Tooltip content={<Globo />} />
+                <Line type="stepAfter" dataKey="registrados" name="Registrados" stroke="#3B8EEA" strokeWidth={2} dot={false} isAnimationActive={false} />
+                <Line type="stepAfter" dataKey="entregados" name="Entregados" stroke="#D98A1F" strokeWidth={2} dot={false} isAnimationActive={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          </Tarjeta>
 
-          <div className="dash-card">
-            <h4>Pedidos no atendidos</h4>
-            {escenario.noAtendidos.length === 0 ? (
-              <p className="dash-empty">Ninguno 🎉</p>
+          <Tarjeta titulo="Dónde está la carga" nota="Productos volando o en almacén, hora a hora. A la derecha de «Ahora», lo planificado." vacio={carga.some((c) => c.volando + c.almacen > 0) ? null : "No hay carga en estas horas."}>
+            <Leyenda series={[{ nombre: "En almacén", color: "#3B8EEA" }, { nombre: "Volando", color: "#D98A1F" }]} />
+            <ResponsiveContainer width="100%" height={220}>
+              <AreaChart data={carga} margin={margen}>
+                {rejilla}{ejeHora}{ejeY({ allowDecimals: false })}
+                <Tooltip content={<Globo />} />
+                <Area type="stepAfter" stackId="c" dataKey="almacen" name="En almacén" stroke="#0C1631" strokeWidth={1} fill="#3B8EEA" fillOpacity={1} isAnimationActive={false} />
+                <Area type="stepAfter" stackId="c" dataKey="volando" name="Volando" stroke="#0C1631" strokeWidth={1} fill="#D98A1F" fillOpacity={1} isAnimationActive={false} />
+                {marcaAhora}
+              </AreaChart>
+            </ResponsiveContainer>
+          </Tarjeta>
+
+          <Tarjeta titulo="Nivel de los almacenes" nota="Aeropuertos con carga en cada nivel, hora a hora. Las sedes no cuentan: no tienen límite." vacio={carga.some((c) => c.verde + c.amarillo + c.rojo > 0) ? null : "Ningún almacén tiene carga en estas horas."}>
+            <Leyenda series={[
+              { nombre: `Menos de ${alertas.almacen[0]} %`, color: COLOR_NIVEL.verde },
+              { nombre: `De ${alertas.almacen[0]} % a ${alertas.almacen[1]} %`, color: COLOR_NIVEL.amarillo },
+              { nombre: `${alertas.almacen[1]} % o más`, color: COLOR_NIVEL.rojo },
+            ]} />
+            <ResponsiveContainer width="100%" height={220}>
+              <BarChart data={carga} margin={margen} barCategoryGap={2}>
+                {rejilla}{ejeHora}{ejeY({ allowDecimals: false })}
+                <Tooltip content={<Globo />} cursor={{ fill: "rgba(120, 198, 255, 0.08)" }} />
+                <Bar stackId="n" dataKey="verde" name="Bajo" fill={COLOR_NIVEL.verde} isAnimationActive={false} />
+                <Bar stackId="n" dataKey="amarillo" name="Medio" fill={COLOR_NIVEL.amarillo} isAnimationActive={false} />
+                <Bar stackId="n" dataKey="rojo" name="Alto" fill={COLOR_NIVEL.rojo} isAnimationActive={false} />
+                {marcaAhora}
+              </BarChart>
+            </ResponsiveContainer>
+          </Tarjeta>
+
+          <Tarjeta titulo="Llenado de los vuelos" nota="Vuelos con carga, en el aire o por salir, según cuánto de su capacidad usan." vacio={llenado.some((r) => r.vuelos > 0) ? null : "No hay vuelos con carga por delante."}>
+            <ResponsiveContainer width="100%" height={244}>
+              <BarChart data={llenado} margin={{ ...margen, top: 22 }}>
+                {rejilla}
+                <XAxis dataKey="rango" tick={EJE} tickLine={false} axisLine={{ stroke: "#22356A" }} interval={0} />
+                {ejeY({ allowDecimals: false })}
+                <Tooltip content={<Globo titulo={(r) => `Llenos del ${r}`} />} cursor={{ fill: "rgba(120, 198, 255, 0.08)" }} />
+                <Bar dataKey="vuelos" name="Vuelos" fill="#3B8EEA" radius={[4, 4, 0, 0]} maxBarSize={48} isAnimationActive={false}>
+                  <LabelList dataKey="vuelos" position="top" fill="#A7B6DA" fontSize={12} formatter={(v) => (v ? entero(v) : "")} />
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </Tarjeta>
+
+          <Tarjeta ancha titulo="Observaciones" nota={obs.length ? "El detalle de cada pedido está en el reporte." : null}>
+            {obs.length === 0 ? (
+              <p className="dash-obs-ok"><span aria-hidden="true">✓</span>Sin observaciones: todos los pedidos van dentro del plazo de la operación.</p>
             ) : (
-              <ul className="dash-list">
-                {escenario.noAtendidos.slice(0, 6).map((p) => (
-                  <li key={p.codigo}>
-                    <strong>{p.codigo}</strong> → {p.codDestino} · {p.cantidadSolicitada} u.
-                    <span className="dash-tag">{p.motivo === "EVENTO" ? "Evento" : "Sin ruta"}</span>
+              <ul className="dash-obs">
+                {obs.map((o) => (
+                  <li key={o.clave} className={`dash-obs__item dash-obs__item--${o.tono}`}>
+                    <strong>{entero(o.valor)}</strong>
+                    <span><b>{o.titulo}</b>{o.detalle}</span>
                   </li>
                 ))}
-                {escenario.noAtendidos.length > 6 && <li className="dash-more">y {escenario.noAtendidos.length - 6} más (ver panel lateral)</li>}
               </ul>
             )}
-          </div>
-        </section>
+          </Tarjeta>
+        </div>
 
         <footer className="dash-footer">
           <div className="dash-acciones">{acciones}</div>

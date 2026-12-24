@@ -64,6 +64,12 @@ public class StompAuthInterceptor implements ChannelInterceptor {
 
     static boolean puedeSuscribirse(UsuarioPrincipal principal, String destino) {
         if (destino == null) return false;
+        // Cada demo tiene sus tópicos: nadie más los escucha, y una demo no escucha los de la operación real
+        if (destino.startsWith("/topic/espacio/")) return principal.esDemo() && destino.startsWith("/topic/espacio/" + principal.espacio() + "/");
+        if (principal.esDemo()) {
+            boolean deTarea = destino.startsWith("/topic/importation-") || destino.startsWith("/topic/simulation-") || destino.startsWith("/topic/exportation-");
+            return deTarea && principal.esTrabajador();
+        }
         if (destino.startsWith("/topic/cliente/")) {
             return principal.esTrabajador() || destino.startsWith("/topic/cliente/" + principal.codigo() + "/") || destino.equals("/topic/cliente/" + principal.codigo());
         }

@@ -11,7 +11,6 @@ export const NAV_POR_ROL = {
     { to: "/trabajador/simulacion", label: "Simulación" },
     { to: "/trabajador/pedidos", label: "Pedidos" },
     { to: "/trabajador/planes", label: "Planes" },
-    { to: "/trabajador/eventos", label: "Eventos" },
   ],
   [ROLES.ADMINISTRADOR]: [
     { to: "/admin", label: "Parámetros", end: true },

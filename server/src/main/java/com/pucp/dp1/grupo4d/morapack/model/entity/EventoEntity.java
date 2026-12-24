@@ -6,6 +6,7 @@
 
 package com.pucp.dp1.grupo4d.morapack.model.entity;
 
+import com.pucp.dp1.grupo4d.morapack.util.Espacio;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.pucp.dp1.grupo4d.morapack.model.enumeration.TipoEscenario;
 import com.pucp.dp1.grupo4d.morapack.model.enumeration.TipoEvento;
@@ -14,7 +15,7 @@ import java.time.LocalDateTime;
 import java.util.Objects;
 
 @Entity
-@Table(name = "EVENTO")
+@Table(name = "EVENTO_VUELO")
 @JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 public class EventoEntity {
     @Id
@@ -53,6 +54,12 @@ public class EventoEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "tipo_escenario", nullable = false)
     private TipoEscenario tipoEscenario = TipoEscenario.SIMULACION;
+
+    @Column(name = "espacio", nullable = false, length = 20)
+    private String espacio = Espacio.REAL;
+
+    @Column(name = "anulacion_solicitada", nullable = false)
+    private Boolean anulacionSolicitada = false;
 
     @ManyToOne
     @JoinColumn(name = "id_plan", nullable = false)
@@ -95,4 +102,8 @@ public class EventoEntity {
     public void setPlan(PlanEntity plan) { this.plan = plan; }
     public Boolean getHabilitado() { return habilitado; }
     public void setHabilitado(Boolean habilitado) { this.habilitado = habilitado; }
+    public String getEspacio() { return espacio; }
+    public void setEspacio(String espacio) { this.espacio = espacio; }
+    public Boolean getAnulacionSolicitada() { return anulacionSolicitada; }
+    public void setAnulacionSolicitada(Boolean anulacionSolicitada) { this.anulacionSolicitada = anulacionSolicitada; }
 }

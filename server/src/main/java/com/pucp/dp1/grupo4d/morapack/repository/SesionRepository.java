@@ -28,6 +28,10 @@ public interface SesionRepository extends JpaRepository<SesionEntity, Long> {
     @Query(value = "UPDATE SESION s SET s.fh_revocacion = :ahora WHERE s.id_usuario = :idUsuario AND s.fh_revocacion IS NULL AND s.fh_expiracion > :ahora", nativeQuery = true)
     int revocarTodas(@Param("idUsuario") Integer idUsuario, @Param("ahora") LocalDateTime ahora);
 
+    @Modifying
+    @Query(value = "UPDATE SESION s SET s.fh_revocacion = :ahora WHERE s.espacio <> 'REAL' AND s.fh_revocacion IS NULL AND s.fh_expiracion > :ahora", nativeQuery = true)
+    int revocarTodasLasDemos(@Param("ahora") LocalDateTime ahora);
+
     // Usuarios ONLINE sin ninguna sesión vigente pasan a OFFLINE
     @Modifying
     @Query(value = """
@@ -41,4 +45,7 @@ public interface SesionRepository extends JpaRepository<SesionEntity, Long> {
     @Modifying
     @Query(value = "DELETE FROM SESION WHERE fh_expiracion < :corte OR (fh_revocacion IS NOT NULL AND fh_revocacion < :corte)", nativeQuery = true)
     int eliminarCaducadas(@Param("corte") LocalDateTime corte);
+
+    @Query(value = "SELECT COUNT(*) FROM SESION s WHERE s.espacio = :espacio AND s.fh_revocacion IS NULL AND s.fh_expiracion > :ahora", nativeQuery = true)
+    long countVigentesByEspacio(@Param("espacio") String espacio, @Param("ahora") LocalDateTime ahora);
 }
