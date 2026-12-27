@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { BotonServidor } from "../../../servidor/Servidor";
 import {
   BarraFiltros, Campo, Confirmacion, Etiqueta, IconoMas, Modal, ModoRegistro, OmitirErrores, PaginaGestion, Paginador, Segmentado, Selector, Tabla, ZonaArchivo, capaLimiteImportaciones,
 } from "../../../components/Gestion/Gestion";
 import { useTablaServidor } from "../../../paginacion/useTablaServidor";
-import { conTarea } from "../../../tareas/bus";
+import { conTarea, cancelacionDe } from "../../../tareas/bus";
 import { cancelarPedido, filtrarPedidosPagina, listarClientes, obtenerParametros, useAeropuertos } from "../../../api/catalogos";
 import { useTareas } from "../../../tareas/TareasContext";
 import { invalidarPaginado } from "../../../paginacion/usePaginado";
@@ -42,7 +43,6 @@ function chips(f) {
 }
 
 export default function Pedidos() {
-  const notify = useNotify();
   const { iniciar } = useImportaciones();
   const [filtros, setFiltros] = useState(VACIOS);
   const [panel, setPanel] = useState(false);
@@ -56,7 +56,6 @@ export default function Pedidos() {
     etiqueta: "pedidos",
     filtrosIniciales: VACIOS,
     cargar: (consulta, pag, tam) => filtrarPedidosPagina(aModelo(consulta), pag, tam),
-    onError: (e) => notify("danger", e.message),
   });
   const aplicados = tabla.filtros;
 
@@ -78,7 +77,7 @@ export default function Pedidos() {
       label: "", key: "acciones", alinear: "derecha",
       // Lo decide el server: hasta X horas antes de su primer vuelo (Parámetros)
       render: (p) => (p.cancelable
-        ? <button type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ cancelar: p })}>Cancelar</button>
+        ? <BotonServidor type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ cancelar: p })}>Cancelar</BotonServidor>
         : null),
     },
   ];
@@ -87,7 +86,7 @@ export default function Pedidos() {
     <PaginaGestion
       titulo="Pedidos"
       descripcion="Pedidos de operación y de simulación. Los de operación se pueden cancelar hasta poco antes de su primer vuelo."
-      acciones={<button type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar pedidos</button>}
+      acciones={<BotonServidor type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar pedidos</BotonServidor>}
     >
       <BarraFiltros
         onRecargar={tabla.recargar} recargando={tabla.recargando}
@@ -121,7 +120,7 @@ export default function Pedidos() {
           onListo={() => { setModal(null); invalidarPaginado("pedidos"); }}
           onImportar={(archivos, request) => {
             setModal(null);
-            archivos.forEach((archivo) => iniciar({ archivo, request, tipo: "PEDIDOS" }).catch((e) => notify("danger", e.message)));
+            archivos.forEach((archivo) => iniciar({ archivo, request, tipo: "PEDIDOS" }));
           }}
         />
       )}
@@ -136,7 +135,7 @@ export default function Pedidos() {
           onConfirmar={() => {
             const p = modal.cancelar;
             setModal(null);
-            conTarea({ titulo: `Cancelando el pedido ${p.codigo}`, despues: () => invalidarPaginado("pedidos") }, () => cancelarPedido(p.codigo)).catch(() => {});
+            conTarea({ ...cancelacionDe(p.codigo), despues: () => invalidarPaginado("pedidos") }, () => cancelarPedido(p.codigo)).catch(() => {});
           }}
         />
       )}
@@ -149,7 +148,7 @@ function RegistrarPedidosModal({ onCerrar, onListo, onImportar }) {
   const notify = useNotify();
   const [modo, setModo] = useState("manual");
   const [escenario, setEscenario] = useState("OPERACION");
-  const { datos: aeropuertos } = useAeropuertos({ onError: (e) => notify("danger", e.message) });
+  const { datos: aeropuertos } = useAeropuertos();
   const { cupoImportaciones, maxImportaciones } = useTareas();
   const { usuario } = useAuth();
   const [omitirErrores, setOmitirErrores] = useState(false);
@@ -192,7 +191,7 @@ function RegistrarPedidosModal({ onCerrar, onListo, onImportar }) {
     setError(null);
     try {
       await registrarPedido({ codCliente: cliente, codDestino, cantidadSolicitada: n, fechaHoraGeneracion: toServerDateTime(generacion), tipoEscenario: escenario });
-      notify("success", destino?.esSede && esOperacion ? "Pedido registrado y entregado en sede." : "Pedido registrado.");
+      notify("success", "Pedido registrado", destino?.esSede && esOperacion ? `El pedido a ${codDestino} se registró y se entregó en la sede.` : `El pedido a ${codDestino} se registró correctamente.`);
       onListo();
     } catch (e) {
       setError(e.message);
@@ -216,9 +215,9 @@ function RegistrarPedidosModal({ onCerrar, onListo, onImportar }) {
       ancho="ancho"
       pie={<>
         <button type="button" className="boton boton--fantasma" onClick={onCerrar} disabled={enviando}>Cancelar</button>
-        <button type="button" className="boton boton--primario" disabled={enviando} onClick={() => (modo === "manual" ? registrarUno() : importar())}>
+        <BotonServidor type="button" className="boton boton--primario" disabled={enviando} onClick={() => (modo === "manual" ? registrarUno() : importar())}>
           {modo === "manual" ? (enviando ? "Registrando..." : "Registrar pedido") : archivos.length > 1 ? `Importar ${archivos.length} archivos` : "Importar archivo"}
-        </button>
+        </BotonServidor>
       </>}
     >
       {/* Primero el escenario: operación solo se registra a mano; simulación permite Manual o Archivo */}

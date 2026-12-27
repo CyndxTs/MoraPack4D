@@ -28,6 +28,8 @@ public class AuthenticationResponse extends GenericResponse {
     private String correo;
     private String codigoDemo;
     private Integer segundosParaReenvio;
+    // Parámetro "Verificar salud del servidor": la web deja de comprobar (o vuelve a hacerlo) sin recargar
+    private Boolean verificarSalud;
 
     public AuthenticationResponse(Boolean exito, String mensaje) {
         super(exito, mensaje);

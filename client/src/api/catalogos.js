@@ -27,8 +27,8 @@ export const CATALOGO_AEROPUERTOS = "aeropuertos";
 export const CATALOGO_PAISES = "paises";
 export const obtenerAeropuertos = (forzar = false) => cargarCatalogo(CATALOGO_AEROPUERTOS, listarTodosLosAeropuertos, { forzar });
 export const obtenerPaises = (forzar = false) => cargarCatalogo(CATALOGO_PAISES, listarPaises, { forzar });
-export const useAeropuertos = (opciones) => useCatalogo(CATALOGO_AEROPUERTOS, listarTodosLosAeropuertos, opciones);
-export const usePaises = (opciones) => useCatalogo(CATALOGO_PAISES, listarPaises, opciones);
+export const useAeropuertos = () => useCatalogo(CATALOGO_AEROPUERTOS, listarTodosLosAeropuertos, { tituloError: "No se pudieron cargar los aeropuertos" });
+export const usePaises = () => useCatalogo(CATALOGO_PAISES, listarPaises, { tituloError: "No se pudieron cargar los países" });
 export { invalidarCatalogo };
 
 // Usuarios (solo administrador): modelo.tipoUsuario filtra por rol

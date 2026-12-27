@@ -217,6 +217,7 @@
   // oscuro de la página, el navegador le pinta un fondo blanco opaco: se le deja su propio esquema.
   color-scheme: light;
   background: transparent;
+  &.is-bloqueado { opacity: 0.45; pointer-events: none; }
   iframe { color-scheme: light; background: transparent !important; border-radius: 999px; }
 }
 

@@ -259,8 +259,8 @@ public class AeropuertoService {
                         } catch (RuntimeException e) {
                             // "Omitir errores": la línea con error se salta; si no, se cancela toda la importación
                             if (!omitirErrores) {
-                                String motivo = (e instanceof G4DException) ? e.getMessage() : String.format("La línea #%d no sigue el formato esperado.", numLinea);
-                                throw new G4DException(motivo + " Activa \"Omitir errores\" para saltar las líneas con error.");
+                                String motivo = (e instanceof G4DException) ? e.getMessage() : String.format("La línea %d tiene un formato incorrecto.", numLinea);
+                                throw new G4DException(motivo);
                             }
                             omitidos++;
                         }
@@ -276,7 +276,7 @@ public class AeropuertoService {
             }
             if (omitidos > 0) System.out.printf("[*] LÍNEAS DE AEROPUERTOS OMITIDAS POR ERROR: '%d'%n", omitidos);
             br.close();
-            String detalle = (omitidos > 0) ? String.format("Se importaron %d aeropuertos. Se omitieron %d líneas con error.", aeropuertos.size(), omitidos) : String.format("Se importaron %d aeropuertos.", aeropuertos.size());
+            String detalle = ImportationService.resultado(aeropuertos.size(), "aeropuertos", omitidos);
             communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.DETENIDO, EstadoFinalizacion.EXITOSO, detalle));
         } catch (ArrayIndexOutOfBoundsException | NumberFormatException e) {
             throw new G4DException(String.format("El archivo '%s' no sigue el formato esperado.", archivo.getFileName()));

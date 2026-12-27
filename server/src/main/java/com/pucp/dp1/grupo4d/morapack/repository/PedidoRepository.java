@@ -51,6 +51,9 @@ public interface PedidoRepository extends JpaRepository<PedidoEntity, Long> {
         """, nativeQuery = true)
     List<PedidoEntity> findCanceladosDesde(@Param("espacio") String espacio, @Param("desde") LocalDateTime desde);
 
+    // Todos los pedidos de operación de un cliente, del más nuevo al más antiguo (también los cancelados)
+    List<PedidoEntity> findAllByEspacioAndTipoEscenarioAndCliente_CodigoOrderByFechaHoraGeneracionDesc(String espacio, TipoEscenario tipoEscenario, String codCliente, Pageable pageable);
+
     // Listar pagina de pedidos por sus atributos (el cliente puede ser real (OPERACION) o simulado (SIMULACION))
     @Query(
         value = """

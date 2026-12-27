@@ -236,8 +236,8 @@ public class EventoService {
                     } catch (RuntimeException e) {
                         // "Omitir errores": la línea con error se salta; si no, se cancela la importación
                         if (!request.debeOmitirErrores()) {
-                            String motivo = (e instanceof G4DException) ? e.getMessage() : String.format("La línea #%d no sigue el formato esperado.", numLinea);
-                            throw new G4DException(motivo + " Activa \"Omitir errores\" para saltar las líneas con error.");
+                            String motivo = (e instanceof G4DException) ? e.getMessage() : String.format("La línea %d tiene un formato incorrecto.", numLinea);
+                            throw new G4DException(motivo);
                         }
                         lineasConError++;
                     }
@@ -249,7 +249,7 @@ public class EventoService {
             demoService.getObject().validarCupoDeEventos(espacio, tipoEscenario, eventos.size());
             importationService.batchSave(eventos, progressDestination, "eventos");
             System.out.printf("[<] EVENTOS IMPORTADOS! ('%d')%n", eventos.size());
-            String detalle = String.format("Se importaron %d eventos.", eventos.size()) + ((lineasConError > 0) ? String.format(" Se omitieron %d líneas con error.", lineasConError) : "");
+            String detalle = ImportationService.resultado(eventos.size(), "eventos", lineasConError);
             communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.DETENIDO, EstadoFinalizacion.EXITOSO, detalle));
         } catch (G4DException e) {
             throw e;
@@ -286,13 +286,13 @@ public class EventoService {
                 .orElseThrow(() -> new G4DException(String.format("El evento ('%s') no existe.", codigo)));
         boolean esOperacion = evento.getTipoEscenario() == TipoEscenario.OPERACION;
         if (esOperacion && !evento.getFechaHoraInicio().isAfter(LocalDateTime.now())) {
-            throw new G4DException(String.format("El vuelo del evento %s ya despegó: no se puede anular.", evento.getCodigo()));
+            throw new G4DException(String.format("El vuelo del evento %s ya despegó.", evento.getCodigo()));
         }
         boolean esperar = esOperacion && operacionOcupada;
         if (esperar) evento.setAnulacionSolicitada(true); else evento.setHabilitado(false);
         this.save(evento);
         return new com.pucp.dp1.grupo4d.morapack.model.dto.response.GenericResponse(true, esperar
-                ? String.format("El evento %s se anulará cuando termine la replanificación en curso.", evento.getCodigo()) : String.format("Evento %s anulado.", evento.getCodigo()));
+                ? String.format("El evento %s se anulará cuando termine la replanificación en curso.", evento.getCodigo()) : String.format("El evento %s se anuló correctamente.", evento.getCodigo()));
     }
 
     public List<String> espaciosConAnulaciones() {

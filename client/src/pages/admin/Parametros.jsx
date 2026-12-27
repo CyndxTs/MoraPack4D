@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { recordarVerificacion } from "../../servidor/estado";
+import { BotonServidor } from "../../servidor/Servidor";
 import { Interruptor, PaginaGestion } from "../../components/Gestion/Gestion";
 import BarraAlerta from "../../components/Deslizador/BarraAlerta";
 import FactorBar from "../../components/FactorBar/FactorBar";
@@ -8,9 +10,8 @@ import { obtenerParametros } from "../../api/catalogos";
 import { guardarParametros } from "../../api/importacion";
 import { useAuth } from "../../auth/AuthContext";
 import { esSoloLectura } from "../../auth/demo";
-import { useNotify } from "../../notifications/NotificationContext";
 import { aplicarAlertas } from "../../scenario/alertas";
-import { conTarea } from "../../tareas/bus";
+import { conTarea, avisarError } from "../../tareas/bus";
 import { escuchar } from "../../auth/eventos";
 
 // Se piden solo al recargar la página o iniciar sesión (primera vez que se abre la pantalla), al guardar y al
@@ -35,7 +36,6 @@ function Seccion({ titulo, descripcion, children }) {
 }
 
 export default function Parametros() {
-  const notify = useNotify();
   const { usuario } = useAuth();
   const soloLectura = esSoloLectura(usuario);
   const [original, setOriginal] = useState(() => cache?.original ?? null);
@@ -44,25 +44,14 @@ export default function Parametros() {
   const [intento, setIntento] = useState(false);
 
   useEffect(() => {
-    if (cache) return;
-    obtenerParametros().then((r) => { cache = { original: r, p: r }; setOriginal(r); setP(r); }).catch((e) => notify("danger", e.message));
-  }, [notify]);
+    const pedir = () => obtenerParametros().then((r) => { cache = { original: r, p: r }; setOriginal(r); setP(r); }).catch((e) => avisarError("No se pudieron cargar los parámetros", e, pedir));
+    if (!cache) pedir();
+  }, []);
   // Lo que se edita se recuerda al cambiar de pantalla
   useEffect(() => { if (original && p) cache = { original, p }; }, [original, p]);
 
-  // Descartar: vuelve a pedir los parámetros al server (como tarea del panel)
-  const descartar = async () => {
-    setGuardando(true);
-    setIntento(false);
-    try {
-      const r = await conTarea({ titulo: "Recargando parámetros", tituloOk: "Cambios descartados", reintentable: false }, async () => {
-        const nuevos = await obtenerParametros();
-        return { ...nuevos, mensaje: "Se cargaron los valores guardados." };
-      });
-      const { mensaje, ...nuevos } = r;
-      setOriginal(nuevos); setP(nuevos);
-    } catch { /* el error queda en la tarea del panel */ } finally { setGuardando(false); }
-  };
+  // Descartar: vuelve a los valores que se cargaron. No llama al server (al guardar solo se manda lo que cambió)
+  const descartar = () => { setIntento(false); setP(original); };
 
   const errores = useMemo(() => (p ? validarParametros(p) : {}), [p]);
   const hayErrores = Object.keys(errores).length > 0;
@@ -95,15 +84,13 @@ export default function Parametros() {
     ["dMin", "iMax", "kMin", "kMax", "nMax", "tMax"].forEach((k) => { if (k in envio) envio[k.toLowerCase()] = envio[k]; });
     setGuardando(true);
     try {
-      const r = await conTarea({ titulo: "Guardando parámetros", tituloOk: "Parámetros guardados", tituloError: "No se pudieron guardar los parámetros", reintentable: false }, async () => {
+      const r = await conTarea({ titulo: "Guardando parámetros", tituloOk: "Parámetros guardados", detalle: "Se están guardando los parámetros.", detalleOk: "Parámetros actualizados.", tituloError: "No se pudieron guardar los parámetros", fallo: "Los parámetros no se guardaron", reintentar: () => guardar() }, async () => {
         await guardarParametros(envio);
-        const nuevos = await obtenerParametros();
-        return { ...nuevos, mensaje: `${Object.keys(diff).length} ${Object.keys(diff).length === 1 ? "valor actualizado" : "valores actualizados"}.` };
-      }).then(({ mensaje, ...nuevos }) => nuevos);
+        return obtenerParametros();
+      });
       setOriginal(r); setP(r); setIntento(false);
       aplicarAlertas(r);
-      // El panel de salud lee esta preferencia antes de poder consultar la BD
-      try { localStorage.setItem("morapack.verificarSalud", r?.verificarSalud === false ? "0" : "1"); } catch { /* nada */ }
+      recordarVerificacion(r?.verificarSalud !== false);
     } catch { /* el error queda en la tarea del panel */ } finally {
       setGuardando(false);
     }
@@ -125,7 +112,7 @@ export default function Parametros() {
             {p.demoActiva && (
               <div className="sub-param campos campos--param">{["maxDemos", "horasBorrarDemo", "maxPedidosDemo", "maxEventosDemo"].map((k) => campo(k))}</div>
             )}
-            {interruptor("verificarSalud", "Verificar salud del servidor", "Al abrir la web, el panel de tareas avisa mientras el servidor y la base de datos despiertan.")}
+            {interruptor("verificarSalud", "Verificar salud del servidor", "Comprueba el servidor al abrir la web y, con sesión iniciada, cada 5 minutos. Si no responde, bloquea las acciones hasta que vuelva. Apagado, no se comprueba ni se bloquea nada.")}
           </Seccion>
 
           <Seccion titulo={SECCIONES[1]} descripcion="Lo que el server hace solo con la operación real y cuándo se avisa.">
@@ -171,8 +158,8 @@ export default function Parametros() {
           {!soloLectura && (
             <div className="barra-guardar">
               {intento && hayErrores && <span className="barra-guardar__error">Hay campos por corregir.</span>}
-              <button type="button" className="boton boton--fantasma" disabled={!cambios || guardando} onClick={descartar}>Descartar</button>
-              <button type="button" className="boton boton--primario" disabled={!cambios || guardando} onClick={guardar}>{guardando ? "Guardando..." : "Guardar cambios"}</button>
+              <BotonServidor type="button" className="boton boton--fantasma" disabled={!cambios || guardando} onClick={descartar}>Descartar</BotonServidor>
+              <BotonServidor type="button" className="boton boton--primario" disabled={!cambios || guardando} onClick={guardar}>{guardando ? "Guardando..." : "Guardar cambios"}</BotonServidor>
             </div>
           )}
         </>

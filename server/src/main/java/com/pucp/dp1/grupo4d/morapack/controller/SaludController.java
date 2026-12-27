@@ -19,7 +19,8 @@ import java.util.Map;
 
 /**
  * Salud del server y de la BD (público). Con los planes gratuitos el server de Render se duerme y TiDB tarda en
- * responder la primera consulta: el front lo llama al entrar y muestra el avance en su panel de tareas.
+ * responder la primera consulta: el front lo llama al entrar y cada 5 min con sesión (servidor/estado.js), y cron-job.org
+ * lo llama durante el día para mantenerlos despiertos.
  *   200 { bd: "ACTIVA", latenciaMs, verificarSalud }
  *   503 { bd: "ERROR", mensaje, verificarSalud }
  */

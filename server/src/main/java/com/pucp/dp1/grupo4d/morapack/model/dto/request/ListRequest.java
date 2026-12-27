@@ -16,7 +16,7 @@ import lombok.NoArgsConstructor;
 public class ListRequest {
     private Integer pagina;
     private Integer tamanio;
-    // Opcional, según la pantalla (p. ej. la vista del cliente: EN_CURSO | ENTREGADOS)
+    // Opcional, según la pantalla (p. ej. la vista del cliente: EN_CURSO | ENTREGADOS | NO_ENTREGADOS)
     private String filtro;
 
     public ListRequest(Integer pagina, Integer tamanio) {

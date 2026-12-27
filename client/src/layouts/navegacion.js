@@ -3,7 +3,7 @@ import { ROLES } from "../auth/session";
 // Opciones del espacio de cada rol (centro de la barra). El logo de MoraPack es el inicio para todos.
 export const NAV_POR_ROL = {
   [ROLES.CLIENTE]: [
-    { to: "/cliente", label: "Mis envíos", end: true },
+    { to: "/cliente", label: "Mis pedidos", end: true },
     { to: "/cliente/pedidos/nuevo", label: "Nuevo pedido" },
   ],
   [ROLES.TRABAJADOR]: [

@@ -51,23 +51,28 @@ const estadoLote = (l) => (l.vuelo ? `Volando en ${l.vuelo}` : l.entregadoEn ? `
  *   Generación | Vencimiento
  *   Progreso (%)
  *   [Ver distribución]: por lote, su ruta con nodos y Última salida | Próxima llegada
+ * progreso null = sin barra. marcable: se está eligiendo (casilla en la cabecera y el clic marca o desmarca).
  */
-export default function TarjetaPedido({ codigo, estado, subtitulo, generacionMs, vencimientoMs, progreso = 0, ruta, seleccionado, nuevo, onClick, accion }) {
+export default function TarjetaPedido({ codigo, estado, subtitulo, generacionMs, vencimientoMs, progreso = 0, ruta, seleccionado, nuevo, onClick, accion, nota, marcable = false, marcado = false, bloqueado = false }) {
   const [detalle, setDetalle] = useState(false);
   const lotes = ruta?.lotes ?? [];
   return (
-    <li className={`tarjeta-pedido${seleccionado ? " is-seleccionado" : ""}${nuevo ? " is-nuevo" : ""}`}>
-      <button type="button" className="tarjeta-pedido__cuerpo" onClick={onClick} aria-pressed={!!seleccionado}>
+    <li className={`tarjeta-pedido${marcable ? " is-marcable" : ""}${bloqueado ? " is-bloqueado" : ""}${seleccionado || marcado ? " is-seleccionado" : ""}${nuevo ? " is-nuevo" : ""}`}>
+      <button type="button" className="tarjeta-pedido__cuerpo" onClick={onClick} aria-pressed={marcable ? marcado : !!seleccionado} disabled={bloqueado}>
         <div className="tarjeta-pedido__cabecera">
-          <span className="tarjeta-pedido__codigo">Pedido {codigo}</span>
+          <span className="tarjeta-pedido__codigo">
+            {marcable && <span className={`tarjeta-pedido__casilla${marcado ? " is-marcada" : ""}`} aria-hidden="true">{marcado && <svg viewBox="0 0 16 16" width="12" height="12"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" /></svg>}</span>}
+            Pedido {codigo}
+          </span>
           {estado}
         </div>
         {subtitulo && <span className="tarjeta-pedido__sub">{subtitulo}</span>}
+        {nota && <span className="tarjeta-pedido__nota">{nota}</span>}
         <dl className="tarjeta-pedido__dos">
           <div><dt>Generación</dt><dd>{fecha(generacionMs)}</dd></div>
           <div><dt>Vencimiento</dt><dd>{vencimientoMs != null ? fecha(vencimientoMs) : "Pendiente"}</dd></div>
         </dl>
-        <BarraProgreso valor={progreso} />
+        {progreso != null && <BarraProgreso valor={progreso} />}
       </button>
       {(lotes.length > 0 || accion) && (
         <div className="tarjeta-pedido__pie">

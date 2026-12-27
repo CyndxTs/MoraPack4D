@@ -146,7 +146,7 @@ public class ProcesosService {
     private String pendienteDe(UsuarioEntity usuario) {
         if (usuario.getRol() == TipoUsuario.CLIENTE) {
             long enCurso = pedidoService.contarEnCursoDeCliente(usuario.getId());
-            return enCurso > 0 ? String.format("Espera que lleguen %d pedido(s).", enCurso) : null;
+            return enCurso > 0 ? "Espera que lleguen " + cantidad(enCurso, "pedido", "pedidos") + "." : null;
         }
         return g4dService.getObject().tieneTareasEnCurso(usuario.getCodigo()) ? "Espera que terminen sus tareas en proceso." : null;
     }
@@ -229,13 +229,12 @@ public class ProcesosService {
         EventoAeropuertoEntity evento = eventoAeropuertoService.registrar(dto, espacio, quien());
         String nombre = EventoAeropuertoService.nombre(evento.getTipo()), cod = evento.getAeropuerto().getCodigo();
         if (evento.getTipoEscenario() == TipoEscenario.SIMULACION) {
-            return new GenericResponse(true, String.format("Se registró: %s de %s. Lo tendrán en cuenta las simulaciones que inicies desde ahora.", nombre, cod));
+            return new GenericResponse(true, String.format("%s de %s registrado para las próximas simulaciones.", nombre, cod));
         }
         boolean yaToca = !evento.getFechaHoraInicio().isAfter(LocalDateTime.now());
         if (yaToca) this.lanzar();
         g4dService.getObject().programarReplanificacion(true, espacio);
-        return new GenericResponse(true, yaToca ? String.format("En proceso: %s de %s. Se aplicará en cuanto no afecte a envíos ya aceptados.", nombre, cod)
-                : String.format("Se programó: %s de %s.", nombre, cod));
+        return new GenericResponse(true, String.format(yaToca ? "%s de %s: en proceso." : "%s de %s: programado.", nombre, cod));
     }
 
     public GenericResponse anularEventoDeAeropuerto(String codigo) {
@@ -243,10 +242,10 @@ public class ProcesosService {
         // Con el candado del espacio: así no se anula justo mientras se está aplicando
         EventoAeropuertoEntity[] anulado = new EventoAeropuertoEntity[1];
         if (!g4dService.getObject().ejecutarSiLibre(espacio, () -> anulado[0] = eventoAeropuertoService.anular(codigo, espacio))) {
-            throw new G4DException("Hay una planificación en curso: anúlalo cuando termine.");
+            throw new G4DException("Hay una planificación en curso.");
         }
         if (anulado[0].getTipoEscenario() == TipoEscenario.OPERACION) g4dService.getObject().programarReplanificacion(true, espacio);
-        return new GenericResponse(true, String.format("Se anuló: %s de %s.", EventoAeropuertoService.nombre(anulado[0].getTipo()), anulado[0].getAeropuerto().getCodigo()));
+        return new GenericResponse(true, String.format("%s de %s: anulado.", EventoAeropuertoService.nombre(anulado[0].getTipo()), anulado[0].getAeropuerto().getCodigo()));
     }
 
     // --- Planes
@@ -256,7 +255,7 @@ public class ProcesosService {
         plan.setEstado(EstadoCatalogo.EN_BAJA);
         planService.save(plan);
         this.lanzar();
-        return new GenericResponse(true, String.format("El plan %s ya no recibe carga. Se desactivará cuando aterricen sus vuelos con envíos aceptados.", plan.getCodigo()));
+        return new GenericResponse(true, String.format("El plan %s se desactivará cuando aterricen sus vuelos con envíos.", plan.getCodigo()));
     }
 
     // Deshace una baja en proceso o vuelve a activar un plan desactivado
@@ -265,27 +264,27 @@ public class ProcesosService {
         if (plan.getEstado() == EstadoCatalogo.ACTIVO) throw new G4DException(String.format("El plan %s ya está activo.", plan.getCodigo()));
         plan.setEstado(EstadoCatalogo.ACTIVO);
         planService.save(plan);
-        return new GenericResponse(true, String.format("El plan %s está activo otra vez.", plan.getCodigo()));
+        return new GenericResponse(true, String.format("El plan %s se reactivó correctamente.", plan.getCodigo()));
     }
 
     // Eliminar solo lo quita de las vistas y libera su código: la limpieza lo borra cuando nada lo mencione
     public GenericResponse eliminarPlan(String codigo) {
         PlanEntity plan = planService.requerir(codigo);
-        if (plan.getEstado() != EstadoCatalogo.INACTIVO) throw new G4DException("Primero desactiva el plan y espera a que termine.");
+        if (plan.getEstado() != EstadoCatalogo.INACTIVO) throw new G4DException(String.format("El plan %s todavía está activo.", plan.getCodigo()));
         plan.setHabilitado(false);
         planService.save(plan);
-        return new GenericResponse(true, String.format("Plan %s eliminado.", plan.getCodigo()));
+        return new GenericResponse(true, String.format("El plan %s se eliminó correctamente.", plan.getCodigo()));
     }
 
     // --- Aeropuertos
     public GenericResponse eliminarAeropuerto(String codigo) {
         AeropuertoEntity aeropuerto = aeropuertoService.requerir(codigo);
-        if (Boolean.TRUE.equals(aeropuerto.getAbierto()) || Boolean.TRUE.equals(aeropuerto.getEsSede())) throw new G4DException("Primero cierra el aeropuerto y espera a que el cierre se aplique.");
+        if (Boolean.TRUE.equals(aeropuerto.getAbierto()) || Boolean.TRUE.equals(aeropuerto.getEsSede())) throw new G4DException(String.format("El aeropuerto %s todavía está abierto.", aeropuerto.getCodigo()));
         long planes = planService.findAll().stream().filter(p -> p.getOrigen().equals(aeropuerto) || p.getDestino().equals(aeropuerto)).count();
-        if (planes > 0) throw new G4DException(String.format("%s todavía tiene %d plan(es) de vuelo: elimínalos primero.", aeropuerto.getCodigo(), planes));
+        if (planes > 0) throw new G4DException(String.format("El aeropuerto %s todavía tiene %s.", aeropuerto.getCodigo(), cantidad(planes, "plan de vuelo", "planes de vuelo")));
         aeropuerto.setHabilitado(false);
         aeropuertoService.save(aeropuerto);
-        return new GenericResponse(true, String.format("Aeropuerto %s eliminado.", aeropuerto.getCodigo()));
+        return new GenericResponse(true, String.format("El aeropuerto %s se eliminó correctamente.", aeropuerto.getCodigo()));
     }
 
     // --- Países
@@ -297,27 +296,26 @@ public class ProcesosService {
         paisService.save(pais);
         this.lanzar();
         if (eventos > 0) g4dService.getObject().programarReplanificacion(true, Espacio.REAL);
-        return new GenericResponse(true, eventos > 0 ? String.format("%s se desactivará cuando cierren todos sus aeropuertos.", pais.getNombre()) : String.format("%s se está desactivando.", pais.getNombre()));
+        return new GenericResponse(true, eventos > 0 ? String.format("%s se desactivará cuando cierren sus aeropuertos.", pais.getNombre()) : String.format("%s se está desactivando.", pais.getNombre()));
     }
 
     public GenericResponse reactivarPais(String nombre) {
         PaisEntity pais = paisService.requerir(nombre);
         if (pais.getEstado() == EstadoCatalogo.ACTIVO) throw new G4DException(String.format("%s ya está activo.", pais.getNombre()));
-        boolean enProceso = pais.getEstado() == EstadoCatalogo.EN_BAJA;
-        if (enProceso) eventoAeropuertoService.anularCierresDe(pais);
+        if (pais.getEstado() == EstadoCatalogo.EN_BAJA) eventoAeropuertoService.anularCierresDe(pais);
         pais.setEstado(EstadoCatalogo.ACTIVO);
         paisService.save(pais);
-        return new GenericResponse(true, enProceso ? String.format("Se deshizo la baja de %s.", pais.getNombre()) : String.format("%s está activo otra vez. Reabre sus aeropuertos desde Eventos.", pais.getNombre()));
+        return new GenericResponse(true, String.format("%s se reactivó correctamente.", pais.getNombre()));
     }
 
     public GenericResponse eliminarPais(String nombre) {
         PaisEntity pais = paisService.requerir(nombre);
-        if (pais.getEstado() != EstadoCatalogo.INACTIVO) throw new G4DException("Primero desactiva el país y espera a que termine.");
+        if (pais.getEstado() != EstadoCatalogo.INACTIVO) throw new G4DException(String.format("%s todavía está activo.", pais.getNombre()));
         long aeropuertos = aeropuertoService.contarHabilitadosDePais(pais.getId());
-        if (aeropuertos > 0) throw new G4DException(String.format("%s tiene %d aeropuerto(s): elimínalos primero.", pais.getNombre(), aeropuertos));
+        if (aeropuertos > 0) throw new G4DException(String.format("%s todavía tiene %s.", pais.getNombre(), cantidad(aeropuertos, "aeropuerto", "aeropuertos")));
         pais.setHabilitado(false);
         paisService.save(pais);
-        return new GenericResponse(true, String.format("País %s eliminado.", pais.getNombre()));
+        return new GenericResponse(true, String.format("%s se eliminó correctamente.", pais.getNombre()));
     }
 
     // --- Usuarios (lo valida GestionUsuarioService)
@@ -328,7 +326,22 @@ public class ProcesosService {
         this.lanzar();
     }
 
+    // "1 envío" | "3 envíos"
+    private static String cantidad(long n, String uno, String varios) {
+        return n + " " + (n == 1 ? uno : varios);
+    }
+
     // ---------- Panel global: lo que sigue en proceso ----------
+    // 'titulo' es de qué se trata ("El plan X") y 'detalle' lo que espera: el panel los une en una frase
+    private static String sujetoDe(TipoEventoAeropuerto tipo) {
+        return switch (tipo) {
+            case CIERRE -> "El cierre";
+            case REAPERTURA -> "La reapertura";
+            case DESIGNACION_SEDE -> "La designación de sede";
+            case RETIRO_SEDE -> "El retiro de sede";
+        };
+    }
+
     private static Map<String, Object> fila(String clave, String tipo, String codigo, String titulo, String detalle) {
         Map<String, Object> f = new LinkedHashMap<>();
         f.put("clave", clave);
@@ -341,7 +354,7 @@ public class ProcesosService {
 
     public String detalleDe(PlanEntity plan) {
         long uso = planService.contarUsoEnOperacion(plan);
-        return uso > 0 ? String.format("Espera que aterricen %d envío(s).", uso) : "Terminará en un momento.";
+        return uso > 0 ? "Espera que aterricen " + cantidad(uso, "envío", "envíos") + "." : "Terminará en un momento.";
     }
 
     public String detalleDe(UsuarioEntity usuario) {
@@ -355,16 +368,16 @@ public class ProcesosService {
         if (p.esTrabajador()) {
             for (EventoAeropuertoDTO e : eventoAeropuertoService.enProceso(p.espacio())) {
                 TipoEventoAeropuerto tipo = TipoEventoAeropuerto.valueOf(e.getTipo());
-                procesos.add(fila("evento-aeropuerto:" + e.getCodigo(), "EVENTO_AEROPUERTO", e.getCodigo(), String.format("%s: %s", EventoAeropuertoService.nombre(tipo), e.getCodAeropuerto()),
+                procesos.add(fila("evento-aeropuerto:" + e.getCodigo(), "EVENTO_AEROPUERTO", e.getCodigo(), sujetoDe(tipo) + " de " + e.getCodAeropuerto(),
                         e.getDetalle() != null ? e.getDetalle() : "Se aplicará en un momento."));
             }
-            if (!p.esDemo()) planService.enBaja().forEach(x -> procesos.add(fila("plan:" + x.getCodigo(), "PLAN", x.getCodigo(), "Desactivando el plan " + x.getCodigo(), this.detalleDe(x))));
+            if (!p.esDemo()) planService.enBaja().forEach(x -> procesos.add(fila("plan:" + x.getCodigo(), "PLAN", x.getCodigo(), "El plan " + x.getCodigo(), this.detalleDe(x))));
         }
         if (p.rol() == TipoUsuario.ADMINISTRADOR && !p.esDemo()) {
-            paisService.enBaja().forEach(x -> procesos.add(fila("pais:" + x.getNombre(), "PAIS", x.getNombre(), "Desactivando " + x.getNombre(),
-                    String.format("Espera que cierren %d aeropuerto(s).", this.aeropuertosAbiertosDe(x)))));
+            paisService.enBaja().forEach(x -> procesos.add(fila("pais:" + x.getNombre(), "PAIS", x.getNombre(), x.getNombre(),
+                    "Espera que cierren " + cantidad(this.aeropuertosAbiertosDe(x), "aeropuerto", "aeropuertos") + ".")));
             usuarioService.enBaja().stream().filter(x -> x.getFechaHoraEliminacion() == null)
-                    .forEach(x -> procesos.add(fila("usuario:" + x.getCodigo(), "USUARIO", x.getCodigo(), "Deshabilitando al usuario " + x.getCodigo(), this.detalleDe(x))));
+                    .forEach(x -> procesos.add(fila("usuario:" + x.getCodigo(), "USUARIO", x.getCodigo(), "La cuenta de " + x.getNombres(), this.detalleDe(x))));
         }
         Map<String, Object> respuesta = new LinkedHashMap<>();
         respuesta.put("procesos", procesos);

@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
+import { AvisoServidor, BotonServidor } from "../../servidor/Servidor";
 import "./gestion.scss";
 
 /**
@@ -158,6 +159,7 @@ export function Modal({ titulo, descripcion, onCerrar, children, pie, ancho = "n
           <button type="button" className="modal2__cerrar" onClick={onCerrar} aria-label="Cerrar" disabled={bloqueado}>×</button>
         </header>
         <div className="modal2__cuerpo" inert={capa ? "" : undefined}>{children}</div>
+        {pie && !capa && <AvisoServidor className="modal2__servidor" />}
         {pie && <footer className="modal2__pie" inert={capa ? "" : undefined}>{pie}</footer>}
         {capa && (
           <div className="modal2__capa" role="alertdialog" aria-label={capa.titulo}>
@@ -206,7 +208,7 @@ export function ConfirmarBaja({ titulo, descripcion, cambios = [], accion = "Des
     <Modal titulo={titulo} onCerrar={onCerrar} ancho="angosto"
       pie={<>
         <button type="button" className="boton boton--fantasma" onClick={onCerrar}>Cancelar</button>
-        <button type="button" className="boton boton--peligro" onClick={onConfirmar}>{accion}</button>
+        <BotonServidor type="button" className="boton boton--peligro" onClick={onConfirmar}>{accion}</BotonServidor>
       </>}>
       {descripcion && <p className="modal2__texto">{descripcion}</p>}
       {cambios.length > 0 && (
@@ -279,7 +281,7 @@ export function Confirmacion({ titulo, mensaje, accion, peligro = false, enviand
     <Modal titulo={titulo} onCerrar={onCerrar} ancho="angosto" bloqueado={enviando}
       pie={<>
         <button type="button" className="boton boton--fantasma" onClick={onCerrar} disabled={enviando}>Volver</button>
-        <button type="button" className={`boton ${peligro ? "boton--peligro" : "boton--primario"}`} onClick={onConfirmar} disabled={enviando}>{enviando ? "Procesando..." : accion}</button>
+        <BotonServidor type="button" className={`boton ${peligro ? "boton--peligro" : "boton--primario"}`} onClick={onConfirmar} disabled={enviando}>{enviando ? "Procesando..." : accion}</BotonServidor>
       </>}>
       <p className="modal2__texto">{mensaje}</p>
     </Modal>

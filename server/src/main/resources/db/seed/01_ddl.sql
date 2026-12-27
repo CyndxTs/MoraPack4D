@@ -15,6 +15,7 @@
 -- =====================================================================================
 SET @OLD_FOREIGN_KEY_CHECKS=@@FOREIGN_KEY_CHECKS, FOREIGN_KEY_CHECKS=0;
 
+DROP TABLE IF EXISTS `PEDIDO_TRAMO`;
 DROP TABLE IF EXISTS `RUTA_POR_VUELO`;
 DROP TABLE IF EXISTS `REGISTRO`;
 DROP TABLE IF EXISTS `LOTE`;
@@ -365,6 +366,27 @@ CREATE TABLE `RUTA_POR_VUELO` (
   INDEX `IDX_RUTA_POR_VUELO_VUELO` (`id_vuelo`),
   CONSTRAINT `FK_RUTA_POR_VUELO_RUTA` FOREIGN KEY (`id_ruta`) REFERENCES `RUTA` (`id`),
   CONSTRAINT `FK_RUTA_POR_VUELO_VUELO` FOREIGN KEY (`id_vuelo`) REFERENCES `VUELO` (`id`)
+);
+
+-- -----------------------------------------------------
+-- PEDIDO_TRAMO (recorrido de un pedido entregado: un vuelo por lote)
+--  Se escribe cuando la limpieza borra el detalle del pedido (lotes, rutas y vuelos): así el cliente siempre puede volver a
+--  ver el recorrido y pedir su reporte. Guarda códigos y no llaves: los vuelos y aeropuertos pueden dejar de existir.
+-- -----------------------------------------------------
+CREATE TABLE `PEDIDO_TRAMO` (
+  `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `cod_lote` VARCHAR(20) NOT NULL,
+  `cantidad` INT NOT NULL,
+  `cod_vuelo` VARCHAR(20) NOT NULL,
+  `capacidad_vuelo` INT NOT NULL,
+  `cod_origen` VARCHAR(4) NOT NULL,
+  `cod_destino` VARCHAR(4) NOT NULL,
+  `fh_salida` DATETIME NOT NULL,
+  `fh_llegada` DATETIME NOT NULL,
+  `id_pedido` BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY (`id`),
+  INDEX `IDX_PEDIDO_TRAMO_PEDIDO` (`id_pedido`),
+  CONSTRAINT `FK_PEDIDO_TRAMO_PEDIDO` FOREIGN KEY (`id_pedido`) REFERENCES `PEDIDO` (`id`)
 );
 
 -- -----------------------------------------------------

@@ -1,52 +1,57 @@
-import React, { useState } from "react";
-import { Modal, Segmentado } from "../../components/Gestion/Gestion";
-import { useAuth } from "../../auth/AuthContext";
-import { alternarPausa, cambiarVelocidad, detenerEntrega, simularEntregas, useSimulacionEntrega, VELOCIDADES } from "./simulacionEntrega";
+import React, { useMemo, useState } from "react";
+import { BotonServidor } from "../../servidor/Servidor";
+import { Etiqueta, Modal, Segmentado } from "../../components/Gestion/Gestion";
+import { formatFecha } from "../../utils/fechas";
+import { zonaCorta } from "../../utils/zona";
+import Metricas from "./Metricas";
+import { metricasDe, pedidosDeSolucion } from "./calculoMetricas";
+import ReporteCliente, { useReporteCliente } from "./ReporteCliente";
+import { alternarPausa, cambiarVelocidad, cerrarResumen, terminarEntrega, useSimulacionEntrega, VELOCIDADES } from "./simulacionEntrega";
 
 const OPCIONES = VELOCIDADES.map((v) => ({ value: v, label: `x${v}` }));
 
-// Controles de la simulación, dentro de "Mostrar controles" (solo mientras corre): avance, velocidad, pausa y terminar
-export function ControlesEntrega({ nowMs }) {
-  const { inicioMs, finMs, velocidad, pausada } = useSimulacionEntrega();
-  const pct = Math.max(0, Math.min(1, (nowMs - inicioMs) / Math.max(1, finMs - inicioMs)));
+// Controles de la simulación, dentro de "Mostrar controles" (solo mientras corre): velocidad, pausa y terminar.
+// El avance se ve en el panel de actividades
+export function ControlesEntrega() {
+  const { velocidad, pausada } = useSimulacionEntrega();
   return (
     <div className="sim-entrega" role="group" aria-label="Simulación de entregas">
-      <div className="sim-entrega__fila"><strong>Avance</strong><span>{Math.floor(pct * 100)}%</span></div>
-      <div className="sim-entrega__avance" role="progressbar" aria-label="Avance de la simulación" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(pct * 100)}><span style={{ transform: `scaleX(${pct})` }} /></div>
       <Segmentado completo nombre="Velocidad de la simulación" opciones={OPCIONES} value={velocidad} onChange={cambiarVelocidad} />
       <div className="sim-entrega__acciones">
         <button type="button" className="boton boton--primario" onClick={alternarPausa}>{pausada ? "Continuar" : "Pausar"}</button>
-        <button type="button" className="boton boton--fantasma" onClick={detenerEntrega}>Terminar</button>
+        <button type="button" className="boton boton--fantasma" onClick={terminarEntrega}>Terminar</button>
       </div>
     </div>
   );
 }
 
-// Botón "Simular entrega" sobre el mapa (mientras corre, sus controles están en ControlesEntrega)
-export default function SimularEntrega({ hayActivos }) {
-  const { codigoDemo } = useAuth();
-  const { fase } = useSimulacionEntrega();
-  const [confirmar, setConfirmar] = useState(false);
-
-  if (fase === "corriendo") return null;
+// Al terminar: métricas de lo simulado, cuándo llega cada pedido y su reporte (PDF o texto)
+export function ResumenSimulacion() {
+  const { resumen } = useSimulacionEntrega();
+  const [viendo, setViendo] = useState(null);
+  const { generar, generando } = useReporteCliente(setViendo);
+  const filas = useMemo(() => (resumen ? pedidosDeSolucion(resumen.solucion, resumen.pedidos, resumen.reales) : []), [resumen]);
+  const metricas = useMemo(() => metricasDe(filas), [filas]);
+  if (!resumen) return null;
+  if (viendo) return <ReporteCliente titulo="Reporte de la simulación" formatos pedido={viendo.pedido} inicial={viendo.archivo} onCerrar={() => setViendo(null)} />;
   return (
-    <>
-      <button type="button" className="boton boton--primario sim-entrega__boton" disabled={!hayActivos || fase === "planificando"}
-        title={hayActivos ? undefined : "Necesitas al menos un pedido activo"} onClick={() => setConfirmar(true)}>
-        {fase === "planificando" ? "Preparando simulación..." : "Simular entrega"}
-      </button>
-      {confirmar && (
-        <Modal titulo="Simular entrega" ancho="angosto" onCerrar={() => setConfirmar(false)}
-          pie={<>
-            <button type="button" className="boton boton--fantasma" onClick={() => setConfirmar(false)}>Cancelar</button>
-            <button type="button" className="boton boton--primario" onClick={() => { setConfirmar(false); simularEntregas(); }}>Simular</button>
-          </>}>
-          <p className="modal2__texto">Verás en el mapa, a velocidad rápida, cómo llegarían tus pedidos activos según la operación de este momento. Puedes pausarla o cambiar su velocidad desde los controles del mapa.</p>
-          <p className="modal2__nota">{codigoDemo
-            ? "Es una simulación de la demo: tus pedidos no se enviarán de verdad. Para enviarlos, crea tu propia cuenta."
-            : "Es una estimación: la ruta final puede cambiar."}</p>
-        </Modal>
-      )}
-    </>
+    <Modal titulo="Resumen de la simulación" descripcion={`Horas en ${zonaCorta()}. Los pedidos activos son un estimado: su ruta puede cambiar.`} onCerrar={cerrarResumen}
+      pie={<>
+        <button type="button" className="boton boton--fantasma" onClick={cerrarResumen}>Cerrar</button>
+        <BotonServidor type="button" className="boton boton--primario" onClick={() => generar({ origen: "SIMULACION" })} disabled={generando}>{generando ? "Generando reporte..." : "Generar reporte"}</BotonServidor>
+      </>}>
+      <Metricas datos={metricas} etiqueta="Métricas de la simulación" />
+      <ul className="resumen-sim">
+        {filas.map((p) => (
+          <li key={p.codigo}>
+            <div><strong>Pedido {p.codigo}</strong><span>{p.destino} ({p.codDestino}) · {p.cantidad} {p.cantidad === 1 ? "producto" : "productos"}</span></div>
+            <div>
+              <Etiqueta tono={p.entregaMs == null ? "alerta" : p.real ? "ok" : "info"}>{p.entregaMs == null ? "Sin ruta" : p.real ? "Real" : "Estimado"}</Etiqueta>
+              <span>{p.entregaMs == null ? "No llega dentro del plazo" : `${p.real ? "Llegó" : "Llegaría"} ${formatFecha(p.entregaMs)}`}</span>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Modal>
   );
 }

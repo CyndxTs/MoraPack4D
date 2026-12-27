@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { BotonServidor } from "../../servidor/Servidor";
 import { Campo, Modal, Selector } from "../../components/Gestion/Gestion";
-import { useNotify } from "../../notifications/NotificationContext";
 import { registrarMiPedido } from "../../api/cliente";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import { cargarAeropuertos, cargarCondiciones, refrescarPedidosEnCurso } from "./datosCliente";
-import { conTarea } from "../../tareas/bus";
+import { avisarError, conTarea } from "../../tareas/bus";
 import { useClock } from "../../scenario/useClock";
 import { formatFecha } from "../../utils/fechas";
 import { zonaCorta } from "../../utils/zona";
@@ -13,7 +13,6 @@ import "./cliente.scss";
 
 // Nuevo pedido del cliente: destino + cantidad. La fecha es "ahora" y el origen lo elige MoraPack.
 export default function NuevoPedido() {
-  const notify = useNotify();
   const [aeropuertos, setAeropuertos] = useState([]);
   const [condiciones, setCondiciones] = useState(null);
   const [destino, setDestino] = useState("");
@@ -25,13 +24,14 @@ export default function NuevoPedido() {
   const enviando = enBaja;
   const ahora = useClock(React.useCallback(() => Date.now(), []), true, 1000);
 
+  const [intento, setIntento] = useState(0);
   useEffect(() => {
     let vivo = true;
     Promise.all([cargarAeropuertos(), cargarCondiciones()])
       .then(([a, c]) => { if (vivo) { setAeropuertos(a); setCondiciones(c); } })
-      .catch((e) => notify("danger", e.message));
+      .catch((e) => { if (vivo) avisarError("No se pudieron cargar los destinos", e, () => setIntento((n) => n + 1)); });
     return () => { vivo = false; };
-  }, [notify]);
+  }, [intento]);
 
   const maxPaquetes = condiciones?.maxPaquetes ?? 999;
   const opciones = useMemo(() => aeropuertos.map((a) => ({
@@ -61,11 +61,11 @@ export default function NuevoPedido() {
 
   // Al confirmar: el formulario se limpia y el registro corre como tarea del panel ("Realizando pedido")
   const realizar = () => {
-    const d = destino, cant = n, ciudad = elegido?.ciudad ?? d;
+    const d = destino, cant = n;
     setConfirmar(false);
     setDestino("");
     setCantidad("");
-    conTarea({ titulo: "Realizando pedido", detalle: `${cant} ${cant === 1 ? "producto" : "productos"} a ${ciudad}.`, tituloOk: "Pedido realizado", tituloError: "No se pudo realizar el pedido", despues: () => refrescarPedidosEnCurso().catch(() => {}) },
+    conTarea({ titulo: "Realizando pedido", detalle: "Se está realizando el pedido.", tituloOk: "Pedido realizado", tituloError: "No se pudo realizar el pedido", fallo: "El pedido no se realizó", despues: () => refrescarPedidosEnCurso().catch(() => {}) },
       () => registrarMiPedido(d, cant))
       .catch(() => {});
   };
@@ -79,8 +79,8 @@ export default function NuevoPedido() {
           <h1>Nuevo pedido</h1>
           <p>Dinos a dónde va y cuántos productos son. MoraPack elige la sede de salida y la ruta más rápida.</p>
         </header>
-        {enBaja && <p className="mis-envios__nota nuevo-pedido__nota">Tu cuenta está en proceso de baja y no puede hacer pedidos nuevos. <Link to="/cliente/cuenta">Ver mi cuenta</Link></p>}
-        {codigoDemo && <p className="mis-envios__nota nuevo-pedido__nota">Estás en la demo: este pedido no se enviará de verdad.</p>}
+        {enBaja && <p className="mis-pedidos__nota nuevo-pedido__nota">Tu cuenta está en proceso de baja y no puede hacer pedidos nuevos. <Link to="/cliente/cuenta">Ver mi cuenta</Link></p>}
+        {codigoDemo && <p className="mis-pedidos__nota nuevo-pedido__nota">Estás en la demo: este pedido no se enviará de verdad.</p>}
 
         <form className="nuevo-pedido__cuerpo" onSubmit={enviar} noValidate>
           <section className="tarjeta nuevo-pedido__form">
@@ -103,7 +103,7 @@ export default function NuevoPedido() {
             </Campo>
             {error && <p className="modal2__error" role="alert">{error}</p>}
             <div className="nuevo-pedido__acciones">
-              <button type="submit" className="boton boton--primario" disabled={enBaja || !destino || !cantidadValida}>Confirmar pedido</button>
+              <BotonServidor type="submit" className="boton boton--primario" disabled={enBaja || !destino || !cantidadValida}>Confirmar pedido</BotonServidor>
             </div>
           </section>
 
@@ -131,7 +131,7 @@ export default function NuevoPedido() {
         <Modal titulo="Confirmar pedido" ancho="angosto" onCerrar={() => setConfirmar(false)}
           pie={<>
             <button type="button" className="boton boton--fantasma" onClick={() => setConfirmar(false)}>Cancelar</button>
-            <button type="button" className="boton boton--primario" onClick={realizar}>Realizar pedido</button>
+            <BotonServidor type="button" className="boton boton--primario" onClick={realizar}>Realizar pedido</BotonServidor>
           </>}>
           <dl className="diff">
             <div className="diff__fila"><dt>Destino</dt><dd>{elegido ? `${elegido.ciudad}, ${elegido.pais}` : destino}</dd></div>

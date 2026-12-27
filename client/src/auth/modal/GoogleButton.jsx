@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { GOOGLE_CLIENT_ID } from "../../config";
+import { useServidorBloqueado } from "../../servidor/estado";
 
 // Botón oficial de Google Identity Services. Devuelve el ID token ("credential") en onCredencial.
 let cargaScript = null;
@@ -21,6 +22,7 @@ function cargarGis() {
 
 export default function GoogleButton({ onCredencial, texto = "continue_with" }) {
   const ref = useRef(null);
+  const bloqueado = useServidorBloqueado();
   const callbackRef = useRef(onCredencial);
   const [error, setError] = useState(null);
   callbackRef.current = onCredencial;
@@ -50,7 +52,7 @@ export default function GoogleButton({ onCredencial, texto = "continue_with" }) 
   if (!GOOGLE_CLIENT_ID) return null;
   return (
     <div className="auth-google">
-      <div ref={ref} className="auth-google__slot" />
+      <div ref={ref} className={`auth-google__slot${bloqueado ? " is-bloqueado" : ""}`} inert={bloqueado ? "" : undefined} />
       {error && <p className="auth-msg auth-msg--error">{error}</p>}
     </div>
   );

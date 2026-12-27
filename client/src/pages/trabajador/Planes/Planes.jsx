@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import { BotonServidor } from "../../../servidor/Servidor";
 import {
   BarraFiltros, Campo, Confirmacion, ConfirmarBaja, EstadoBaja, Etiqueta, IconoMas, Modal, ModoRegistro, OmitirErrores, PaginaGestion, Paginador, Segmentado, Selector, Tabla, ZonaArchivo, capaLimiteImportaciones,
 } from "../../../components/Gestion/Gestion";
@@ -30,7 +31,6 @@ const ESTADOS = [{ value: "", label: "Todos" }, { value: "ACTIVO", label: "Activ
 
 // Pantalla "Planes": arriba los planes de vuelo y abajo sus eventos (paginados y buscados en la BD)
 export default function Planes() {
-  const notify = useNotify();
   const { iniciar } = useImportaciones();
   const { datos: aeropuertos } = useAeropuertos();
   const [borrador, setBorrador] = useState(VACIOS);
@@ -41,14 +41,13 @@ export default function Planes() {
   const soloLectura = !!usuario?.esDemo; // en la demo los planes son los de la operación real
   const faltaDe = (p) => procesos.find((x) => x.clave === `plan:${p.codigo}`)?.detalle;
   const refrescar = () => { invalidarPaginado("planes"); revisarProcesos(); };
-  const reactivar = (p) => conTarea({ titulo: p.estado === "EN_BAJA" ? `Deshaciendo la baja del plan ${p.codigo}` : `Reactivando el plan ${p.codigo}`, despues: () => { olvidarProceso(`plan:${p.codigo}`); refrescar(); } }, () => reactivarPlan(p.codigo)).catch(() => {});
+  const reactivar = (p) => conTarea({ titulo: "Reactivando plan", detalle: `Se está reactivando el plan ${p.codigo}.`, tituloOk: "Plan reactivado", tituloError: "No se pudo reactivar el plan", fallo: `El plan ${p.codigo} no se reactivó`, despues: () => { olvidarProceso(`plan:${p.codigo}`); refrescar(); } }, () => reactivarPlan(p.codigo)).catch(() => {});
 
   const tabla = useTablaServidor({
     recurso: "planes",
     etiqueta: "planes de vuelo",
     filtrosIniciales: VACIOS,
     cargar: ({ texto, origen, destino, estado, orden }, pag, tam) => buscarPlanesPagina({ texto: texto ? texto.toUpperCase() : null, codOrigen: origen || null, codDestino: destino || null, estado: estado || null, orden }, pag, tam),
-    onError: (e) => notify("danger", e.message),
   });
   const aplicados = tabla.filtros;
   const codigos = useMemo(() => [...aeropuertos.map((a) => a.codigo)].sort(), [aeropuertos]);
@@ -71,13 +70,13 @@ export default function Planes() {
     { label: "Estado", key: "estado", render: (p) => <EstadoBaja estado={p.estado} detalle={faltaDe(p)} /> },
     ...(soloLectura ? [] : [{
       label: "", key: "acciones", alinear: "derecha",
-      render: (p) => (p.estado === "EN_BAJA" ? <button type="button" className="accion-tabla" onClick={() => reactivar(p)}>Deshacer</button>
+      render: (p) => (p.estado === "EN_BAJA" ? <BotonServidor type="button" className="accion-tabla" onClick={() => reactivar(p)}>Deshacer</BotonServidor>
         : p.estado === "INACTIVO" ? (
           <>
-            <button type="button" className="accion-tabla" onClick={() => reactivar(p)}>Reactivar</button>
-            <button type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ eliminar: p })}>Eliminar</button>
+            <BotonServidor type="button" className="accion-tabla" onClick={() => reactivar(p)}>Reactivar</BotonServidor>
+            <BotonServidor type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ eliminar: p })}>Eliminar</BotonServidor>
           </>
-        ) : <button type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ desactivar: p })}>Desactivar</button>),
+        ) : <BotonServidor type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ desactivar: p })}>Desactivar</BotonServidor>),
     }]),
   ];
 
@@ -85,7 +84,7 @@ export default function Planes() {
     <PaginaGestion
       titulo="Planes de vuelo"
       descripcion="Vuelos diarios de Aerolínea PACK entre aeropuertos de la red. Más abajo, los eventos que los afectan."
-      acciones={soloLectura ? null : <button type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar planes</button>}
+      acciones={soloLectura ? null : <BotonServidor type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar planes</BotonServidor>}
     >
       <BarraFiltros
         onRecargar={tabla.recargar} recargando={tabla.recargando}
@@ -123,7 +122,7 @@ export default function Planes() {
           onListo={() => { setModal(null); invalidarPaginado("planes"); }}
           onImportar={(archivos, omitirErrores) => {
             setModal(null);
-            archivos.forEach((archivo) => iniciar({ archivo, request: { tipoArchivo: TIPO_ARCHIVO.PLANES, omitirErrores }, tipo: "PLANES" }).catch((e) => notify("danger", e.message)));
+            archivos.forEach((archivo) => iniciar({ archivo, request: { tipoArchivo: TIPO_ARCHIVO.PLANES, omitirErrores }, tipo: "PLANES" }));
           }}
         />
       )}
@@ -139,14 +138,14 @@ export default function Planes() {
           onConfirmar={() => {
             const p = modal.desactivar;
             setModal(null);
-            conTarea({ titulo: `Desactivando el plan ${p.codigo}`, despues: refrescar }, () => desactivarPlan(p.codigo)).catch(() => {});
+            conTarea({ titulo: "Desactivando plan", detalle: `Se está desactivando el plan ${p.codigo}.`, tituloOk: "Baja del plan registrada", tituloError: "No se pudo desactivar el plan", fallo: `El plan ${p.codigo} no se desactivó`, despues: refrescar }, () => desactivarPlan(p.codigo)).catch(() => {});
           }} />
       )}
       {modal?.eliminar && (
         <Confirmacion titulo={`Eliminar el plan ${modal.eliminar.codigo}`} accion="Eliminar plan" peligro
           mensaje="Sale de la lista y no se puede deshacer. Sus datos se borran cuando ningún vuelo o evento lo mencione."
           onCerrar={() => setModal(null)}
-          onConfirmar={() => { const p = modal.eliminar; setModal(null); conTarea({ titulo: `Eliminando el plan ${p.codigo}`, despues: refrescar }, () => eliminarPlan(p.codigo)).catch(() => {}); }} />
+          onConfirmar={() => { const p = modal.eliminar; setModal(null); conTarea({ titulo: "Eliminando plan", detalle: `Se está eliminando el plan ${p.codigo}.`, tituloOk: "Plan eliminado", tituloError: "No se pudo eliminar el plan", fallo: `El plan ${p.codigo} no se eliminó`, despues: refrescar }, () => eliminarPlan(p.codigo)).catch(() => {}); }} />
       )}
 
       <Eventos />
@@ -157,7 +156,7 @@ export default function Planes() {
 function RegistrarPlanesModal({ onCerrar, onListo, onImportar }) {
   const notify = useNotify();
   const [modo, setModo] = useState("manual");
-  const { datos: aeropuertos } = useAeropuertos({ onError: (e) => notify("danger", e.message) });
+  const { datos: aeropuertos } = useAeropuertos();
   const { cupoImportaciones, maxImportaciones } = useTareas();
   const [omitirErrores, setOmitirErrores] = useState(false);
   const [origen, setOrigen] = useState(null);
@@ -184,7 +183,7 @@ function RegistrarPlanesModal({ onCerrar, onListo, onImportar }) {
     setError(null);
     try {
       await registrarPlan({ codOrigen: origen, codDestino: destino, horaSalida: localAUtc(salida, ao.husoHorario), horaLlegada: localAUtc(llegada, ad.husoHorario), capacidad: cap });
-      notify("success", "Plan de vuelo registrado.");
+      notify("success", "Plan de vuelo registrado", `El plan de ${origen} a ${destino} se registró correctamente.`);
       onListo();
     } catch (e) {
       setError(e.message);
@@ -196,9 +195,9 @@ function RegistrarPlanesModal({ onCerrar, onListo, onImportar }) {
     <Modal titulo="Registrar planes de vuelo" capa={capaLimiteImportaciones(cupoImportaciones, maxImportaciones)}  descripcion="Un plan a la vez o un archivo completo." onCerrar={onCerrar} bloqueado={enviando} ancho="ancho"
       pie={<>
         <button type="button" className="boton boton--fantasma" onClick={onCerrar} disabled={enviando}>Cancelar</button>
-        <button type="button" className="boton boton--primario" disabled={enviando} onClick={() => (modo === "manual" ? registrar() : (archivos.length ? onImportar(archivos, omitirErrores) : setError("Elige al menos un archivo.")))}>
+        <BotonServidor type="button" className="boton boton--primario" disabled={enviando} onClick={() => (modo === "manual" ? registrar() : (archivos.length ? onImportar(archivos, omitirErrores) : setError("Elige al menos un archivo.")))}>
           {modo === "manual" ? (enviando ? "Registrando..." : "Registrar plan") : archivos.length > 1 ? `Importar ${archivos.length} archivos` : "Importar archivo"}
-        </button>
+        </BotonServidor>
       </>}>
       <ModoRegistro value={modo} onChange={(v) => { setModo(v); setError(null); }} />
       {modo === "manual" ? (

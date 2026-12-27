@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { BotonServidor } from "../../servidor/Servidor";
 import { BarraFiltros, Campo, Confirmacion, ConfirmarBaja, EstadoBaja, Etiqueta, IconoMas, Modal, PaginaGestion, Paginador, Segmentado, Tabla } from "../../components/Gestion/Gestion";
 import { buscarPaisesPagina, CATALOGO_PAISES, desactivarPais, eliminarPais, invalidarCatalogo, listarContinentes, reactivarPais } from "../../api/catalogos";
 import { registrarPais } from "../../api/importacion";
@@ -16,7 +17,6 @@ const ESTADOS = [{ value: "", label: "Todos" }, { value: "ACTIVO", label: "Activ
 
 // Países soportados (cada usuario y cada aeropuerto pertenecen a uno). Búsqueda y paginación en la BD.
 export default function Ubicaciones() {
-  const notify = useNotify();
   const [continentes, setContinentes] = useState([]);
   const [borrador, setBorrador] = useState(VACIOS);
   const [panel, setPanel] = useState(false);
@@ -29,7 +29,6 @@ export default function Ubicaciones() {
     etiqueta: "países",
     filtrosIniciales: VACIOS,
     cargar: buscarPaisesPagina,
-    onError: (e) => notify("danger", e.message),
   });
   const aplicar = (f = borrador) => { tabla.setFiltros(f); setBorrador(f); setPanel(false); };
   const activos = [
@@ -41,7 +40,7 @@ export default function Ubicaciones() {
   const { procesos } = useTareas();
   const soloLectura = esSoloLectura(usuario);
   const faltaDe = (p) => procesos.find((x) => x.clave === `pais:${p.nombre}`)?.detalle;
-  const reactivar = (p) => conTarea({ titulo: p.estado === "EN_BAJA" ? `Deshaciendo la baja de ${p.nombre}` : `Reactivando ${p.nombre}`, despues: () => { olvidarProceso(`pais:${p.nombre}`); refrescar(); } }, () => reactivarPais(p.nombre)).catch(() => {});
+  const reactivar = (p) => conTarea({ titulo: "Reactivando país", detalle: `Se está reactivando ${p.nombre}.`, tituloOk: "País reactivado", tituloError: "No se pudo reactivar el país", fallo: `${p.nombre} no se reactivó`, despues: () => { olvidarProceso(`pais:${p.nombre}`); refrescar(); } }, () => reactivarPais(p.nombre)).catch(() => {});
 
   const columnas = [
     { label: "País", key: "nombre", render: (p) => <span className="codigo">{p.nombre}</span> },
@@ -51,13 +50,13 @@ export default function Ubicaciones() {
     { label: "Estado", key: "estado", render: (p) => <EstadoBaja estado={p.estado} detalle={faltaDe(p)} /> },
     ...(soloLectura ? [] : [{
       label: "", key: "acciones", alinear: "derecha",
-      render: (p) => (p.estado === "EN_BAJA" ? <button type="button" className="accion-tabla" onClick={() => reactivar(p)}>Deshacer</button>
+      render: (p) => (p.estado === "EN_BAJA" ? <BotonServidor type="button" className="accion-tabla" onClick={() => reactivar(p)}>Deshacer</BotonServidor>
         : p.estado === "INACTIVO" ? (
           <>
-            <button type="button" className="accion-tabla" onClick={() => reactivar(p)}>Reactivar</button>
-            <button type="button" className="accion-tabla accion-tabla--peligro" disabled={p.cantidadAeropuertos > 0} title={p.cantidadAeropuertos > 0 ? "Elimina antes sus aeropuertos" : undefined} onClick={() => setModal({ eliminar: p })}>Eliminar</button>
+            <BotonServidor type="button" className="accion-tabla" onClick={() => reactivar(p)}>Reactivar</BotonServidor>
+            <BotonServidor type="button" className="accion-tabla accion-tabla--peligro" disabled={p.cantidadAeropuertos > 0} title={p.cantidadAeropuertos > 0 ? "Elimina antes sus aeropuertos" : undefined} onClick={() => setModal({ eliminar: p })}>Eliminar</BotonServidor>
           </>
-        ) : <button type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ desactivar: p })}>Desactivar</button>),
+        ) : <BotonServidor type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ desactivar: p })}>Desactivar</BotonServidor>),
     }]),
   ];
 
@@ -65,7 +64,7 @@ export default function Ubicaciones() {
     <PaginaGestion
       titulo="Países"
       descripcion="Países soportados por el sistema. Cada usuario y cada aeropuerto pertenece a uno; su huso horario define la hora que ve el usuario."
-      acciones={soloLectura ? null : <button type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar país</button>}
+      acciones={soloLectura ? null : <BotonServidor type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar país</BotonServidor>}
     >
       <BarraFiltros
         onRecargar={tabla.recargar} recargando={tabla.recargando}
@@ -100,14 +99,14 @@ export default function Ubicaciones() {
           onConfirmar={() => {
             const p = modal.desactivar;
             setModal(null);
-            conTarea({ titulo: `Desactivando ${p.nombre}`, despues: refrescar }, () => desactivarPais(p.nombre)).catch(() => {});
+            conTarea({ titulo: "Desactivando país", detalle: `Se está desactivando ${p.nombre}.`, tituloOk: "Baja del país registrada", tituloError: "No se pudo desactivar el país", fallo: `${p.nombre} no se desactivó`, despues: refrescar }, () => desactivarPais(p.nombre)).catch(() => {});
           }} />
       )}
       {modal?.eliminar && (
         <Confirmacion titulo={`Eliminar ${modal.eliminar.nombre}`} accion="Eliminar país" peligro
           mensaje="Sale de la lista, su nombre queda libre y no se puede deshacer. Sus datos se borran cuando ningún usuario ni aeropuerto lo mencione."
           onCerrar={() => setModal(null)}
-          onConfirmar={() => { const p = modal.eliminar; setModal(null); conTarea({ titulo: `Eliminando ${p.nombre}`, despues: refrescar }, () => eliminarPais(p.nombre)).catch(() => {}); }} />
+          onConfirmar={() => { const p = modal.eliminar; setModal(null); conTarea({ titulo: "Eliminando país", detalle: `Se está eliminando ${p.nombre}.`, tituloOk: "País eliminado", tituloError: "No se pudo eliminar el país", fallo: `${p.nombre} no se eliminó`, despues: refrescar }, () => eliminarPais(p.nombre)).catch(() => {}); }} />
       )}
     </PaginaGestion>
   );
@@ -132,7 +131,7 @@ function RegistrarPais({ continentes, onCerrar, onListo }) {
     setError(null);
     try {
       await registrarPais({ nombre: nombre.trim(), husoHorario: Number(huso), continente: cont });
-      notify("success", `País ${nombre.trim()} registrado.`);
+      notify("success", "País registrado", `${nombre.trim()} se registró correctamente.`);
       onListo();
     } catch (e) {
       setError(e.message);
@@ -144,7 +143,7 @@ function RegistrarPais({ continentes, onCerrar, onListo }) {
     <Modal titulo="Registrar país" onCerrar={onCerrar} bloqueado={enviando}
       pie={<>
         <button type="button" className="boton boton--fantasma" onClick={onCerrar} disabled={enviando}>Cancelar</button>
-        <button type="button" className="boton boton--primario" onClick={registrar} disabled={enviando}>{enviando ? "Registrando..." : "Registrar país"}</button>
+        <BotonServidor type="button" className="boton boton--primario" onClick={registrar} disabled={enviando}>{enviando ? "Registrando..." : "Registrar país"}</BotonServidor>
       </>}>
       <div className="campos">
         <Campo req label="Nombre" ancho="completo"><input value={nombre} maxLength={30} onChange={(e) => setNombre(e.target.value)} placeholder="p. ej. Ecuador" /></Campo>

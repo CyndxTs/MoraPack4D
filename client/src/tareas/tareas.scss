@@ -3,7 +3,7 @@
   position: fixed;
   right: 20px;
   bottom: 20px;
-  z-index: 1900; // sobre el mapa y la barra; debajo de los modales
+  z-index: 10000; // siempre por encima de todo, también de los modales
   width: min(360px, calc(100vw - 32px));
   border: 1px solid #22356A;
   border-radius: 14px;
@@ -53,21 +53,23 @@
   transition: opacity 320ms ease, transform 320ms cubic-bezier(0.23, 1, 0.32, 1);
   &:first-child { border-top: 0; }
 
-  &__fila { display: flex; align-items: center; gap: 10px; }
+  &__fila { display: flex; align-items: center; gap: 8px; }
   &__textos { display: flex; flex-direction: column; min-width: 0; flex: 1; }
   &__nombre { font-size: 0.86rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   &__tipo { font-size: 0.75rem; color: #A7B6DA; font-variant-numeric: tabular-nums; }
   &__tipo--multilinea { line-height: 1.4; margin-top: 2px; }
 
-  &__abrir {
-    flex-shrink: 0; height: 26px; padding: 0 12px; border-radius: 999px;
-    border: 1px solid #22356A; background: transparent; color: #78C6FF;
-    font: inherit; font-size: 0.74rem; font-weight: 650; cursor: pointer;
+  // Ver, reintentar y quitar
+  &__icono {
+    flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
+    border: 1px solid #22356A; border-radius: 50%; background: transparent; color: #78C6FF; cursor: pointer;
     transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
-    &:hover { background: rgba(120, 198, 255, 0.1); border-color: #78C6FF; color: #FFFFFF; }
-    &:active { transform: scale(0.97); }
+    &:hover:not(:disabled) { background: rgba(120, 198, 255, 0.1); border-color: #78C6FF; color: #FFFFFF; }
+    &:active:not(:disabled) { transform: scale(0.94); }
+    &:focus-visible { outline: 2px solid #78C6FF; outline-offset: 2px; }
+    &:disabled { opacity: 0.45; cursor: default; }
+    &--quitar { color: #FF8A95; &:hover:not(:disabled) { background: rgba(255, 107, 122, 0.12); border-color: #FF6B7A; } }
   }
-  &__abrir--quitar { color: #FF8A95; &:hover { background: rgba(255, 107, 122, 0.12); border-color: #FF6B7A; color: #FFFFFF; } }
 
   &__ver {
     margin-top: 6px; padding: 0; border: 0; background: none;
@@ -85,8 +87,8 @@
   &--ok .imp-barra span { background: #39D98A; }
   &--aviso .imp-barra span { background: #FFB547; }
   &--simulacion.is-abierta { background: rgba(120, 198, 255, 0.05); }
-  // Los avisos de la app (antes snackbars) pueden ser frases largas: se muestran completas
-  &--aviso-app .imp-item__nombre { white-space: normal; font-weight: 550; line-height: 1.4; }
+  // El título de un error se lee completo aunque ocupe dos líneas
+  &--error .imp-item__nombre { white-space: normal; line-height: 1.35; overflow-wrap: anywhere; }
   &.is-saliendo { opacity: 0; transform: translateY(4px); }
 }
 
@@ -110,22 +112,6 @@
   &--error { background: rgba(255, 107, 122, 0.16); color: #FF8A95; }
   &--aviso { background: rgba(255, 181, 71, 0.16); color: #FFB547; }
 
-  // Terminada: el check se vuelve X al pasar el mouse o con foco de teclado
-  &--quitable {
-    position: relative; padding: 0; border: 0; font: inherit; font-size: 0.75rem; font-weight: 800; cursor: pointer;
-    transition: background-color 150ms ease, color 150ms ease;
-    .imp-icono__simbolo, .imp-icono__x { grid-area: 1 / 1; transition: opacity 150ms ease, transform 150ms ease; }
-    .imp-icono__x { opacity: 0; transform: scale(0.6); }
-    @media (hover: hover) and (pointer: fine) {
-      &:hover { background: rgba(255, 255, 255, 0.12); color: #FFFFFF; }
-      &:hover .imp-icono__simbolo { opacity: 0; transform: scale(0.6); }
-      &:hover .imp-icono__x { opacity: 1; transform: none; }
-    }
-    &:focus-visible { outline: 2px solid #78C6FF; outline-offset: 2px; background: rgba(255, 255, 255, 0.12); color: #FFFFFF; }
-    &:focus-visible .imp-icono__simbolo { opacity: 0; }
-    &:focus-visible .imp-icono__x { opacity: 1; transform: none; }
-    &:active { transform: scale(0.92); }
-  }
 }
 
 // Cerrar sesión con tareas en curso

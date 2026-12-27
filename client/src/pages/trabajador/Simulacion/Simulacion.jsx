@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useServidorBloqueado } from "../../../servidor/estado";
+import { BotonServidor } from "../../../servidor/Servidor";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import ScenarioWorkspace from "../../../scenario/ScenarioWorkspace";
 import { AccionesControles, ControlsDropdown, TablaTiempos } from "../../../scenario/MapOverlays";
@@ -7,13 +9,13 @@ import { useClock } from "../../../scenario/useClock";
 import { SimulationLoadingOverlay } from "../../../components/UI/ui";
 import DashboardModal from "../Operacion/DashboardModal";
 import { conTarea } from "../../../tareas/bus";
-import { obtenerAeropuertos, obtenerParametros } from "../../../api/catalogos";
+import { useAeropuertos } from "../../../api/catalogos";
 import { CARPETA_EXPORTACION, detenerSimulacion, iniciarExportacion, iniciarSimulacion, nombreDeReporte, obtenerEstadoSimulacion, olvidarSimulacion } from "../../../api/escenarios";
 import { esperarExportacion, prepararSeguimientoDeExportaciones } from "../../../realtime/exportaciones";
 import { Confirmacion } from "../../../components/Gestion/Gestion";
 import { escuchar } from "../../../auth/eventos";
 import { useAuth } from "../../../auth/AuthContext";
-import { useTareaMientras, useTareas } from "../../../tareas/TareasContext";
+import { useTareas } from "../../../tareas/TareasContext";
 import ReporteModal from "../../../components/Reporte/ReporteModal";
 import { normalizarEstado, suscribir } from "../../../realtime/stompClient";
 import { useNotify } from "../../../notifications/NotificationContext";
@@ -25,7 +27,7 @@ import { anotarUltimoVuelo, borrarSimulacion, guardarMeta, guardarSolucion, leer
 const BASE = "/trabajador/simulacion";
 
 const ESTADO_TEXTO = {
-  EXITOSO: "Completada", COLAPSO: "Completada con colapso", FORZADO: "Detenida", ERRONEO: "Error en el server", REINICIO: "Cancelada por reinicio",
+  EXITOSO: "Completada", COLAPSO: "Completada con colapso", FORZADO: "Detenida", ERRONEO: "Error", REINICIO: "Cancelada",
 };
 
 /**
@@ -48,12 +50,11 @@ export default function Simulacion() {
     if (activa) navigate(`${BASE}/${activa}`, { replace: true });
   }, [idTransaccion, estadoRuta, navigate]);
 
-  const [catalogo, setCatalogo] = useState([]);
-  const [parametrosBase, setParametrosBase] = useState(null);
   const [escenario, setEscenario] = useState(() => crearEscenarioVacio());
   const [meta, setMeta] = useState(() => leerMeta(idTransaccion));
   const [configAbierta, setConfigAbierta] = useState(false);
   const [iniciando, setIniciando] = useState(false);
+  const [errorInicio, setErrorInicio] = useState(null);
   const [reporteAbierto, setReporteAbierto] = useState(false);
   const metaRef = useRef(meta);
   metaRef.current = meta;
@@ -81,37 +82,22 @@ export default function Simulacion() {
   const corriendo = !!meta?.realInicioMs && !meta?.congeladoEn;
   const nowMs = useClock(calcularAhora, corriendo);
 
-  // ---------------- Catálogos (tarea "Preparando entorno de simulación" en el panel global) ----------------
-  const [preparando, setPreparando] = useState(true);
-  useTareaMientras("entorno-simulacion", preparando, {
-    titulo: "Preparando entorno de simulación…",
-    detalle: "Cargando aeropuertos y parámetros. Puedes seguir usando la aplicación.",
-  });
+  // ---------------- Mapa base ----------------
+  // Los aeropuertos salen del mismo catálogo que la operación (ya en memoria), en un escenario propio de esta pantalla.
+  // El entorno de la simulación se prepara en el server recién al iniciarla.
+  const { datos: catalogo } = useAeropuertos();
+  useEffect(() => { limpiarSimulacionesViejas(); }, []);
   useEffect(() => {
-    limpiarSimulacionesViejas();
-    let vivo = true;
-    (async () => {
-      try {
-        const [aeropuertos, parametros] = await Promise.all([obtenerAeropuertos(), obtenerParametros()]);
-        if (!vivo) return;
-        setCatalogo(aeropuertos);
-        setParametrosBase(parametros);
-        setEscenario((prev) => ({ ...prev, airports: { ...aeropuertosDesdeCatalogo(aeropuertos), ...prev.airports } }));
-      } catch (e) {
-        if (vivo) notify("danger", e.message);
-      } finally {
-        if (vivo) setPreparando(false);
-      }
-    })();
-    return () => { vivo = false; };
-  }, [notify]);
+    if (catalogo.length) setEscenario((prev) => ({ ...prev, airports: { ...aeropuertosDesdeCatalogo(catalogo), ...(idTransaccion ? prev.airports : {}) } }));
+  }, [catalogo, idTransaccion]);
 
   // Máximo de simulaciones abiertas (en curso o terminadas sin quitar del panel)
   const abrirConfiguracion = useCallback(() => {
     if (simulacionesAbiertas >= maxSimulaciones) {
-      notify("warning", `Tienes ${maxSimulaciones} ${maxSimulaciones === 1 ? "simulación abierta" : "simulaciones abiertas"}. Termina una desde el panel de tareas para iniciar otra.`);
+      notify("warning", "Límite de simulaciones", `Ya tienes ${maxSimulaciones} ${maxSimulaciones === 1 ? "simulación abierta" : "simulaciones abiertas"}.`);
       return false;
     }
+    setErrorInicio(null);
     setConfigAbierta(true);
     return true;
   }, [simulacionesAbiertas, maxSimulaciones, notify]);
@@ -134,7 +120,7 @@ export default function Simulacion() {
     setReporteAbierto(false);
     if (!idTransaccion) return undefined;
     if (!m) {
-      notify("warning", "No se encontraron los datos de esa simulación en este navegador.");
+      notify("warning", "Simulación no encontrada", "No hay datos de esa simulación en este navegador.");
       navigate(BASE, { replace: true });
       return undefined;
     }
@@ -233,6 +219,7 @@ export default function Simulacion() {
   // ---------------- Acciones ----------------
   const onIniciar = async ({ inicioMs, finMs, multiplicador, salto, parametros }) => {
     setIniciando(true);
+    setErrorInicio(null);
     try {
       const id = await iniciarSimulacion({
         fechaHoraInicio: toServerDateTime(inicioMs),
@@ -241,11 +228,11 @@ export default function Simulacion() {
         multiplicadorTemporal: multiplicador,
         saltoDeAlgoritmo: salto,
       });
-      guardarMeta(id, { inicioMs, finMs, multiplicador, salto, realInicioMs: null, creadaEn: Date.now(), codUsuario: usuario?.codigo ?? null });
+      guardarMeta(id, { inicioMs, finMs, multiplicador, salto, parametros, realInicioMs: null, creadaEn: Date.now(), codUsuario: usuario?.codigo ?? null });
       setConfigAbierta(false);
       navigate(`${BASE}/${id}`);
     } catch (e) {
-      notify("danger", e.message);
+      setErrorInicio(e.message);
     } finally {
       setIniciando(false);
     }
@@ -283,13 +270,12 @@ export default function Simulacion() {
     if (metaRef.current?.reporte && metaRef.current?.terminada) { setReporteAbierto(true); return; }
     setGenerando(true);
     try {
-      await conTarea({ titulo: "Generando reporte de la simulación", tituloOk: "Reporte de la simulación listo", reintentable: false, tipo: "exportacion" }, async ({ aceptada }) => {
+      await conTarea({ titulo: "Generando reporte de la simulación", detalle: "Se está generando el reporte de la simulación.", tituloOk: "Reporte de la simulación generado", detalleOk: "Reporte generado.", tituloError: "No se pudo generar el reporte", fallo: "El reporte de la simulación no se generó", reintentar: generarReporte, tipo: "exportacion" }, async ({ aceptada }) => {
         await prepararSeguimientoDeExportaciones();
         const idExportacion = await iniciarExportacion(id, "SIMULACION");
         aceptada(); // el server ya empezó: sin timeout ni reintentos, el final llega por WebSocket
         const fin = await esperarExportacion(idExportacion);
-        if (fin.estadoFinalizacion === "ERRONEO") throw new Error("El server no pudo generar el reporte.");
-        return { mensaje: "Se abrió la vista previa." };
+        if (fin.estadoFinalizacion === "ERRONEO") throw new Error("Ocurrió un error al generar el reporte.");
       });
       actualizarMeta({ reporte: { nombre: nombreDeReporte("SIMULACION", id), ruta: CARPETA_EXPORTACION } });
       setReporteAbierto(true);
@@ -303,15 +289,15 @@ export default function Simulacion() {
   };
 
   // ---------------- UI ----------------
+  const sinServidor = useServidorBloqueado();
   const esperandoPrimerBloque = !!meta && !meta.realInicioMs && !meta.terminada;
 
   const controles = (
     <ControlsDropdown defaultOpen>
       <AccionesControles>
-        <button type="button" className="boton boton--primario" onClick={meta ? nuevaSimulacion : abrirConfiguracion} disabled={preparando || !parametrosBase}
-          title={preparando ? "Preparando el entorno de simulación…" : undefined}>Iniciar Nueva Simulación</button>
+        <BotonServidor type="button" className="boton boton--primario" onClick={meta ? nuevaSimulacion : abrirConfiguracion}>Iniciar Nueva Simulación</BotonServidor>
         {meta && <button type="button" className="boton boton--fantasma" onClick={abrirDashboard} disabled={!meta.realInicioMs && !meta.terminada}>Mostrar Dashboard de Estado</button>}
-        {meta && <button type="button" className="boton boton--peligro" onClick={() => setConfirmarDetener(true)}>Detener Simulación Actual</button>}
+        {meta && <BotonServidor type="button" className="boton boton--peligro" onClick={() => setConfirmarDetener(true)}>Detener Simulación Actual</BotonServidor>}
       </AccionesControles>
       <TablaTiempos filas={[
         [`Simulación (${zonaCorta()})`, meta ? formatFecha(nowMs, true) : "—", "cielo"],
@@ -323,9 +309,13 @@ export default function Simulacion() {
     </ControlsDropdown>
   );
 
-  const overlays = enColapso && !dashboardAbierto ? (
-    <div className="system-collapse-alert"><span>⚠️ SISTEMA EN ESTADO DE COLAPSO</span></div>
-  ) : null;
+  const overlays = (
+    <>
+      {enColapso && !dashboardAbierto && <div className="system-collapse-alert"><span>⚠️ SISTEMA EN ESTADO DE COLAPSO</span></div>}
+      {/* Sin respuesta no significa cancelada: solo se cancela si el server vuelve y dice que ya no la tiene */}
+      {sinServidor && meta && !meta.terminada && <div className="scenario-banner scenario-banner--warn" role="status">Sin conexión con el servidor. La simulación no se cancela.</div>}
+    </>
+  );
 
   const textoColapso = typeof meta?.colapso === "string" ? meta.colapso : "Hay pedidos que ya no pueden entregarse dentro de su plazo.";
   const alertaColapso = meta?.terminada === "REINICIO" ? { titulo: "Simulación cancelada", mensaje: meta.mensajeColapso }
@@ -339,23 +329,23 @@ export default function Simulacion() {
       ? `Simulación ${(ESTADO_TEXTO[meta.terminada] ?? "completada").toLowerCase()} · ${formatFecha(meta.inicioMs)} → ${formatFecha(meta.finMs)} (${zonaCorta()}).`
       : `Simulación en curso · ${formatFecha(nowMs, true)} (${zonaCorta()}).`;
   const botonReporte = (
-    <button type="button" className="boton boton--primario" onClick={generarReporte} disabled={generando}>{generando ? "Generando reporte..." : "Generar Reporte"}</button>
+    <BotonServidor type="button" className="boton boton--primario" onClick={generarReporte} disabled={generando}>{generando ? "Generando reporte..." : "Generar Reporte"}</BotonServidor>
   );
   const accionesDashboard = (
     <>
       {botonReporte}
       {modoDashboard === "colapso" && <button type="button" className="boton boton--fantasma" onClick={cerrarDashboardSinFinalizar}>Seguir viendo</button>}
-      {modoDashboard !== "vivo" && <button type="button" className="boton boton--peligro" onClick={() => setConfirmarFin(true)}>Finalizar simulación</button>}
+      {modoDashboard !== "vivo" && <BotonServidor type="button" className="boton boton--peligro" onClick={() => setConfirmarFin(true)}>Finalizar simulación</BotonServidor>}
     </>
   );
 
   return (
     <ScenarioWorkspace escenario={escenario} nowMs={nowMs} controles={controles} overlays={overlays} mostrarVuelos={!!meta?.realInicioMs}
-      bloqueo={esperandoPrimerBloque ? <SimulationLoadingOverlay text="Preparando entorno de simulación..." onCancelar={cancelarInicio} cancelando={cancelando} /> : null}>
+      bloqueo={esperandoPrimerBloque ? <SimulationLoadingOverlay text="Preparando entorno de simulación..." onCancelar={sinServidor ? null : cancelarInicio} cancelando={cancelando} /> : null}>
 
       {configAbierta && (
         <ConfigurarSimulacionModal
-          parametrosBase={parametrosBase}
+          errorDeInicio={errorInicio}
           aeropuertos={catalogo}
           iniciando={iniciando}
           onCancelar={() => setConfigAbierta(false)}
@@ -371,13 +361,13 @@ export default function Simulacion() {
       {confirmarFin && (
         <Confirmacion titulo="¿Finalizar la simulación?" accion="Finalizar simulación" peligro
           mensaje={modoDashboard === "final"
-            ? "Al cerrar el Dashboard de Estado la simulación finalizará: se quita de tus tareas y su reporte se borra del server."
-            : "La simulación se detendrá en el server, se quitará de tus tareas y su reporte se borrará. Si quieres seguir viéndola, elige «Seguir viendo»."}
+            ? "Al cerrar el Dashboard de Estado la simulación finalizará: se quita de tus actividades y su reporte se borra del servidor."
+            : "La simulación se detendrá en el servidor, se quitará de tus actividades y su reporte se borrará. Si quieres seguir viéndola, elige «Seguir viendo»."}
           onConfirmar={finalizar} onCerrar={() => setConfirmarFin(false)} />
       )}
       {confirmarDetener && (
         <Confirmacion titulo="¿Detener la simulación actual?" accion="Detener simulación" peligro
-          mensaje="La simulación se detendrá en el server, se quitará de tus tareas y su reporte se borrará. No se puede deshacer."
+          mensaje="La simulación se detendrá en el servidor, se quitará de tus actividades y su reporte se borrará. No se puede deshacer."
           onConfirmar={finalizar} onCerrar={() => setConfirmarDetener(false)} />
       )}
 
@@ -387,6 +377,7 @@ export default function Simulacion() {
           descripcion={`${enColapso ? "Incluye el estado de colapso. " : ""}El reporte se borra del server al finalizar la simulación.`}
           archivo={meta.reporte}
           onCerrar={cerrarReporte}
+          onReintentar={generarReporte}
         />
       )}
 

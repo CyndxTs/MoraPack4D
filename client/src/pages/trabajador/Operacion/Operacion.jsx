@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import { marcarReplanificando, useDatosOperacion } from "../../../operacion/datosOperacion";
+import React, { useCallback, useEffect, useState } from "react";
+import { BotonServidor } from "../../../servidor/Servidor";
+import { replanificar, useDatosOperacion } from "../../../operacion/datosOperacion";
 import ScenarioWorkspace from "../../../scenario/ScenarioWorkspace";
 import { AccionesControles, ControlsDropdown, TablaTiempos } from "../../../scenario/MapOverlays";
 import { aeropuertosDesdeCatalogo, aplicarSolucion, crearEscenarioVacio } from "../../../scenario/buildScenario";
@@ -7,39 +8,27 @@ import { useClock } from "../../../scenario/useClock";
 import { useAeropuertos } from "../../../api/catalogos";
 import {
   CARPETA_EXPORTACION, eliminarReporte, esReplanificacionEnCurso, iniciarExportacion, nombreDeReporte,
-  replanificarOperacion,
 } from "../../../api/escenarios";
-import { useTareas } from "../../../tareas/TareasContext";
 import { esperarExportacion, prepararSeguimientoDeExportaciones } from "../../../realtime/exportaciones";
 import { useProgramacion } from "../../../operacion/useProgramacion";
-import { useNotify } from "../../../notifications/NotificationContext";
 import { formatCountdown, formatFecha } from "../../../utils/fechas";
 import { zonaCorta } from "../../../utils/zona";
 import DashboardModal from "./DashboardModal";
 import ReporteModal from "../../../components/Reporte/ReporteModal";
-import { conTarea } from "../../../tareas/bus";
+import { avisarError, conTarea } from "../../../tareas/bus";
 import { SimulationLoadingOverlay } from "../../../components/UI/ui";
 
 const KEY_DASHBOARD_VISTO = "morapack.dashboardVisto";
 
-// Estado de carga de la operación -> tarea del panel global (el mapa sigue usable mientras tanto)
-const TAREA_CARGA = {
-  CARGANDO: { titulo: "Cargando operación", detalle: "Se está reconstruyendo el plan vigente. Puedes seguir usando la aplicación.", estado: "cargando" },
-  LISTA: { titulo: "Cargando operación", detalle: "Los vuelos y pedidos ya están en el mapa.", estado: "ok" },
-  SIN_DATOS: { titulo: "Cargando operación", detalle: "No hay un plan vigente: usa «Replanificar Operación» para generarlo.", estado: "aviso" },
-  ERROR: { titulo: "No se pudo cargar la operación", detalle: "El server no respondió. Recarga la página para reintentar.", estado: "error" },
-};
-
 // Genera el reporte (txt + pdf) de la operación como tarea del panel; devuelve el archivo
-async function generarReporteOperacion() {
+async function generarReporteOperacion(reintentar) {
   const idTransaccion = `OP${Date.now()}`;
-  await conTarea({ titulo: "Generando reporte de la operación", tituloOk: "Reporte de la operación listo", reintentable: false, tipo: "exportacion" }, async ({ aceptada }) => {
+  await conTarea({ titulo: "Generando reporte de la operación", detalle: "Se está generando el reporte de la operación.", tituloOk: "Reporte de la operación generado", detalleOk: "Reporte generado.", tituloError: "No se pudo generar el reporte", fallo: "El reporte de la operación no se generó", reintentar, tipo: "exportacion" }, async ({ aceptada }) => {
     await prepararSeguimientoDeExportaciones();
     const idExportacion = await iniciarExportacion(idTransaccion, "OPERACION");
     aceptada(); // el server ya empezó: sin timeout ni reintentos, el final llega por WebSocket
     const fin = await esperarExportacion(idExportacion);
-    if (fin.estadoFinalizacion === "ERRONEO") throw new Error("El server no pudo generar el reporte.");
-    return { mensaje: "Se abrió la vista previa." };
+    if (fin.estadoFinalizacion === "ERRONEO") throw new Error("Ocurrió un error al generar el reporte.");
   });
   return { nombre: nombreDeReporte("OPERACION", idTransaccion), ruta: CARPETA_EXPORTACION };
 }
@@ -48,11 +37,9 @@ const KEY_AVISO_CERRADO = "morapack.avisoSinAtenderCerrado";
 
 // Vista principal del trabajador: la operación en tiempo real (reloj real, mostrado en la zona de la sesión)
 export default function Operacion() {
-  const notify = useNotify();
-  const { ponerTarea } = useTareas();
   // Datos compartidos: entrar y salir de esta pantalla no vuelve a pedir la operación ni los aeropuertos
   const { operacion, estadoCarga, replanificando } = useDatosOperacion();
-  const { datos: aeropuertos } = useAeropuertos({ onError: (e) => notify("danger", e.message) });
+  const { datos: aeropuertos } = useAeropuertos();
   const [escenario, setEscenario] = useState(() => crearEscenarioVacio());
   const [enviando, setEnviando] = useState(false);
   const [generando, setGenerando] = useState(false);
@@ -77,21 +64,12 @@ export default function Operacion() {
     if (operacion?.solucion) setEscenario((prev) => aplicarSolucion(prev, operacion.solucion, operacion.recibidaEn ?? Date.now()));
   }, [operacion]);
 
-  // La carga real (al iniciar sesión o recargar) se muestra en el panel; volver a esta pantalla no levanta otra
-  const yaVisto = useRef(!!operacion && estadoCarga !== "CARGANDO");
-  useEffect(() => {
-    if (yaVisto.current) return;
-    ponerTarea("operacion", TAREA_CARGA[estadoCarga] ?? TAREA_CARGA.CARGANDO);
-    if (estadoCarga !== "CARGANDO") yaVisto.current = true;
-  }, [estadoCarga, ponerTarea]);
-
   const onReplanificar = async () => {
     setEnviando(true);
     try {
-      await replanificarOperacion();
-      marcarReplanificando();
+      await replanificar();
     } catch (e) {
-      notify(esReplanificacionEnCurso(e) ? "info" : "danger", e.message);
+      if (!esReplanificacionEnCurso(e)) avisarError("No se pudo actualizar la operación", e, onReplanificar);
     } finally {
       setTimeout(() => setEnviando(false), 3000);
     }
@@ -101,7 +79,7 @@ export default function Operacion() {
   const onGenerarReporte = async () => {
     if (generando) return;
     setGenerando(true);
-    try { setReporte(await generarReporteOperacion()); } catch { /* el error queda en la tarea del panel */ } finally { setGenerando(false); }
+    try { setReporte(await generarReporteOperacion(onGenerarReporte)); } catch { /* el error queda en la tarea del panel */ } finally { setGenerando(false); }
   };
 
   const cerrarReporte = async ({ enviado }) => {
@@ -120,10 +98,10 @@ export default function Operacion() {
     <ControlsDropdown>
       <AccionesControles>
         <button type="button" className="boton boton--fantasma" onClick={() => setDashboardAbierto(true)}>Mostrar Dashboard de Estado</button>
-        <button type="button" className="boton boton--fantasma" onClick={onGenerarReporte} disabled={generando || sinPlan}>{generando ? "Generando reporte..." : "Generar Reporte"}</button>
-        <button type="button" className="boton boton--primario" onClick={onReplanificar} disabled={enviando || replanificando || estadoCarga === "CARGANDO"}>
+        <BotonServidor type="button" className="boton boton--fantasma" onClick={onGenerarReporte} disabled={generando || sinPlan}>{generando ? "Generando reporte..." : "Generar Reporte"}</BotonServidor>
+        <BotonServidor type="button" className="boton boton--primario" onClick={onReplanificar} disabled={enviando || replanificando || estadoCarga === "CARGANDO"}>
           {replanificando ? "Replanificando..." : estadoCarga === "CARGANDO" ? "Cargando..." : enviando ? "Espere..." : "Replanificar Operación"}
-        </button>
+        </BotonServidor>
       </AccionesControles>
       <TablaTiempos filas={[
         [`Hora actual (${zonaCorta()})`, formatFecha(nowMs, true), "cielo"],
@@ -151,11 +129,11 @@ export default function Operacion() {
       {dashboardAbierto && (
         <DashboardModal escenario={escenario} nowMs={nowMs} onClose={cerrarDashboard}
           alerta={escenario.noAtendidos.length > 0 ? { titulo: "Pedidos sin atender", mensaje: `${escenario.noAtendidos.length} ${escenario.noAtendidos.length === 1 ? "pedido no pudo" : "pedidos no pudieron"} planificarse a tiempo en el último plan.` } : null}
-          acciones={<button type="button" className="boton boton--primario" onClick={onGenerarReporte} disabled={generando || sinPlan}>{generando ? "Generando reporte..." : "Generar Reporte"}</button>} />
+          acciones={<BotonServidor type="button" className="boton boton--primario" onClick={onGenerarReporte} disabled={generando || sinPlan}>{generando ? "Generando reporte..." : "Generar Reporte"}</BotonServidor>} />
       )}
       {reporte && (
         <ReporteModal titulo="Reporte de la operación" descripcion={`Estado de la operación al ${formatFecha(Date.now())} (${zonaCorta()}). Al cerrar, el reporte se elimina del server.`}
-          archivo={reporte} onCerrar={cerrarReporte} />
+          archivo={reporte} onCerrar={cerrarReporte} onReintentar={onGenerarReporte} />
       )}
     </ScenarioWorkspace>
   );

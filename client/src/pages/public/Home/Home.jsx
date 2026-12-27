@@ -15,7 +15,7 @@ import empresa from "../../../assets/images/empresaMora.webp";
 
 const Globo = lazy(() => import("../../../components/Globo/Globo"));
 
-const CTA_POR_ROL = { CLIENTE: "Ver mis envíos", TRABAJADOR: "Ir a la operación", ADMINISTRADOR: "Ir a parámetros" };
+const CTA_POR_ROL = { CLIENTE: "Ver mis pedidos", TRABAJADOR: "Ir a la operación", ADMINISTRADOR: "Ir a parámetros" };
 const FOTO_SEDE = { SPIM: limaMora, EBCI: bruselasMora, UBBB: arzeMora };
 const PAIS_SEDE = { SPIM: "Perú", EBCI: "Bélgica", UBBB: "Azerbaiyán" };
 const CIUDAD_SEDE = { SPIM: "Lima", EBCI: "Bruselas", UBBB: "Bakú" };

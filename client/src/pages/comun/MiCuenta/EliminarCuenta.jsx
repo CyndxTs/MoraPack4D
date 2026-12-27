@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { BotonServidor } from "../../../servidor/Servidor";
 import * as api from "../../../api/auth";
 import { Campo } from "../../../auth/modal/Campo";
 import CodigoInput from "../../../auth/modal/CodigoInput";
@@ -24,7 +25,7 @@ export default function EliminarCuenta({ cuenta, onCambio }) {
   const terminar = (r) => {
     setAbierto(false); setContrasenia(""); setCodigo(""); setCodigoEnviado(false);
     onCambio(r.usuario);
-    notify("success", r.mensaje);
+    notify("success", r.usuario?.fechaHoraEliminacion ? "Eliminación programada" : "Cuenta reactivada", r.mensaje);
   };
   const pedirCodigo = () => ejecutar(async () => { await api.pedirCodigoDeEliminacion(); setCodigoEnviado(true); });
   const eliminar = (e) => { e.preventDefault(); ejecutar(async () => terminar(await api.eliminarMiCuenta(conContrasenia ? { contrasenia } : { codigo }))); };
@@ -36,7 +37,7 @@ export default function EliminarCuenta({ cuenta, onCambio }) {
         <h2>Tu cuenta se eliminará el {fechaServerALocal(cuenta.fechaHoraEliminacion)}</h2>
         <p>Mientras tanto puedes ver tus envíos, pero no hacer pedidos nuevos. Si reactivas la cuenta, todo vuelve a como estaba.</p>
         {error && <p className="auth-msg auth-msg--error" role="alert">{error}</p>}
-        <button type="button" className="auth-primario" onClick={reactivar} disabled={enviando}>{enviando ? "Reactivando..." : "Reactivar mi cuenta"}</button>
+        <BotonServidor type="button" className="auth-primario" onClick={reactivar} disabled={enviando}>{enviando ? "Reactivando..." : "Reactivar mi cuenta"}</BotonServidor>
       </section>
     );
   }
@@ -45,7 +46,7 @@ export default function EliminarCuenta({ cuenta, onCambio }) {
       <h2>Eliminar mi cuenta</h2>
       <p>Tienes 7 días para reactivarla. Después se borran tus datos personales. Tus pedidos en curso se entregan con normalidad.</p>
       {!abierto ? (
-        <button type="button" className="boton boton--peligro" onClick={() => setAbierto(true)}>Eliminar mi cuenta</button>
+        <BotonServidor type="button" className="boton boton--peligro" onClick={() => setAbierto(true)}>Eliminar mi cuenta</BotonServidor>
       ) : (
         <form onSubmit={eliminar} noValidate>
           {conContrasenia ? (
@@ -62,8 +63,8 @@ export default function EliminarCuenta({ cuenta, onCambio }) {
           <div className="mi-cuenta__acciones">
             <button type="button" className="boton boton--fantasma" onClick={() => { setAbierto(false); setError(null); }} disabled={enviando}>Volver</button>
             {!conContrasenia && !codigoEnviado
-              ? <button type="button" className="boton boton--primario" onClick={pedirCodigo} disabled={enviando}>{enviando ? "Enviando..." : "Enviar código"}</button>
-              : <button type="submit" className="boton boton--peligro" disabled={enviando || (conContrasenia ? !contrasenia : codigo.length !== 6)}>{enviando ? "Eliminando..." : "Eliminar mi cuenta"}</button>}
+              ? <BotonServidor type="button" className="boton boton--primario" onClick={pedirCodigo} disabled={enviando}>{enviando ? "Enviando..." : "Enviar código"}</BotonServidor>
+              : <BotonServidor type="submit" className="boton boton--peligro" disabled={enviando || (conContrasenia ? !contrasenia : codigo.length !== 6)}>{enviando ? "Eliminando..." : "Eliminar mi cuenta"}</BotonServidor>}
           </div>
         </form>
       )}

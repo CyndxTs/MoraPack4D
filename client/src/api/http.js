@@ -45,7 +45,7 @@ http.interceptors.response.use(
   async (error) => {
     if (!error.response) {
       if (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT") {
-        return Promise.reject(new ApiError(`El servidor tardó más de ${TIMEOUT_MS / 1000} s en responder.`, null, "TIMEOUT"));
+        return Promise.reject(new ApiError("El servidor tardó demasiado en responder.", null, "TIMEOUT"));
       }
       return Promise.reject(new ApiError("No se pudo conectar con el servidor.", null, "SIN_RESPUESTA"));
     }

@@ -620,21 +620,11 @@ export function LoadingOverlay({ text = "Cargando...", progreso = null }) {
 // === NUEVO COMPONENTE PARA SIMULACIÓN ===
 // src/components/ui/ui.jsx
 
-// Bloqueo del área de trabajo (mapa, controles y barra de herramientas). Va dentro de ScenarioWorkspace (prop 'bloqueo'),
-// no cubre el header ni el panel global de tareas. Sin 'onCancelar' no muestra botón (p. ej. "Cargando operación").
+// Pantalla de carga del mapa. Va dentro de ScenarioWorkspace (prop 'bloqueo'): tapa solo el mapa; los controles, la barra
+// de herramientas, el header y el panel global quedan por encima y se pueden usar. Sin 'onCancelar' no muestra botón (p. ej. "Cargando operación").
 export function SimulationLoadingOverlay({ text = "Cargando...", onCancelar, cancelando = false }) {
-  const [seconds, setSeconds] = useState(0);
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setSeconds((prev) => prev + 1);
-    }, 1000);
-
-    return () => clearInterval(timer);
-  }, []);
-
   return (
-    <div className="loading-overlay loading-overlay--mapa">
+    <div className="loading-overlay loading-overlay--mapa" role="status">
       <div className="spinner"></div>
       <p
         style={{
@@ -644,18 +634,10 @@ export function SimulationLoadingOverlay({ text = "Cargando...", onCancelar, can
           color: "#ffffff",
           textShadow: "0 2px 10px rgba(0,0,0,0.5)",
           letterSpacing: "0.5px",
-          display: "flex", // Para alinear texto y segundos
-          alignItems: "center", // Centrado vertical
-          justifyContent: "center",
-          gap: "8px", // Espacio entre el texto y el número
+          textAlign: "center",
         }}
       >
-        <span>{text}</span>
-
-        {/* Ahora los segundos tienen el mismo estilo visual */}
-        <span style={{ minWidth: "60px", textAlign: "left" }}>
-          ({seconds}s)
-        </span>
+        {text}
       </p>
       {onCancelar && (
         <button type="button" className="boton boton--fantasma loading-overlay__cancelar" onClick={onCancelar} disabled={cancelando}>

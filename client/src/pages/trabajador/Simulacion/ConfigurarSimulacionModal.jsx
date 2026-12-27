@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import { AvisoServidor, BotonServidor } from "../../../servidor/Servidor";
 import { DateTimeInline } from "../../../components/UI/ui";
 import Deslizador from "../../../components/Deslizador/Deslizador";
+import { obtenerParametros } from "../../../api/catalogos";
 import { validarParametros } from "../../../parametros/definiciones";
 import ParametrosForm, { CLAVES_DE_SIMULACION } from "../../../scenario/ParametrosForm";
 import { fromInputs, toInputDate, toInputTime } from "../../../utils/fechas";
@@ -12,15 +14,21 @@ const SEMANA_MS = 7 * 24 * 3600 * 1000;
 const saltoPara = (multiplicador) => 1.5 + 0.25 * (2 - (multiplicador - 120) / 30);
 const multiplicadorPara = (salto) => 120 + 30 * (2 - (salto - 1.5) / 0.25);
 
-export default function ConfigurarSimulacionModal({ parametrosBase, aeropuertos, onCancelar, onIniciar, iniciando }) {
+export default function ConfigurarSimulacionModal({ errorDeInicio, aeropuertos, onCancelar, onIniciar, iniciando }) {
   const [fechaI, setFechaI] = useState("");
   const [horaI, setHoraI] = useState("");
   const [multiplicador, setMultiplicador] = useState(120);
   const [salto, setSalto] = useState(2);
-  const [parametros, setParametros] = useState(parametrosBase);
+  const [parametros, setParametros] = useState(null);
   const [error, setError] = useState(null);
 
-  useEffect(() => setParametros(parametrosBase), [parametrosBase]);
+  // Los parámetros se piden al abrir: así la simulación siempre parte de los vigentes
+  const [errorParametros, setErrorParametros] = useState(null);
+  const pedirParametros = useCallback(() => {
+    setErrorParametros(null);
+    obtenerParametros().then(setParametros).catch((e) => setErrorParametros(e.message));
+  }, []);
+  useEffect(() => { pedirParametros(); }, [pedirParametros]);
 
   const inicioMs = fromInputs(fechaI, horaI);
   const finMs = inicioMs != null ? inicioMs + SEMANA_MS : null;
@@ -60,13 +68,17 @@ export default function ConfigurarSimulacionModal({ parametrosBase, aeropuertos,
           <label>Salto del algoritmo (minutos reales por bloque)</label>
           <Deslizador etiqueta="Salto del algoritmo" min={1.5} max={2} step={0.25} unidad="min" value={salto} onChange={(v) => { setSalto(v); setMultiplicador(multiplicadorPara(v)); }} />
 
-          <ParametrosForm value={parametros} onChange={setParametros} aeropuertos={aeropuertos} errores={errores} />
+          {!parametros && (errorParametros ? (
+            <p className="form-error" role="alert">No se pudieron cargar los parámetros. {errorParametros} <button type="button" className="enlace-boton" onClick={pedirParametros}>Reintentar</button></p>
+          ) : <p className="modal-cargando" role="status">Cargando parámetros...</p>)}
+          {parametros && <ParametrosForm value={parametros} onChange={setParametros} aeropuertos={aeropuertos} errores={errores} />}
 
-          {error && <p className="form-error">{error}</p>}
+          {(error || errorDeInicio) && <p className="form-error" role="alert">{error || errorDeInicio}</p>}
         </div>
+        <AvisoServidor className="modal-servidor" />
         <div className="modal-footer">
           <button className="btn red" onClick={onCancelar} disabled={iniciando}>Cancelar</button>
-          <button className="btn green" onClick={iniciar} disabled={iniciando}>{iniciando ? "Iniciando..." : "Planear"}</button>
+          <BotonServidor className="btn green" onClick={iniciar} disabled={iniciando || !parametros}>{iniciando ? "Iniciando..." : "Planear"}</BotonServidor>
         </div>
       </div>
     </div>

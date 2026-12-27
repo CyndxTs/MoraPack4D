@@ -20,10 +20,10 @@ const FILTROS_INICIALES = {
  *  - controles : contenido del panel "Mostrar controles"
  *  - overlays  : elementos extra sobre el mapa (alertas, reporte, botones)
  *  - mostrarVuelos : false antes de que empiece la simulación
- *  - bloqueo   : pantalla de carga sobre mapa, controles y barra de herramientas (no cubre header ni panel global)
+ *  - bloqueo   : pantalla de carga solo sobre el mapa (los controles y la barra de herramientas se siguen usando)
  *  - children : modales de la página (quedan dentro de .scenario-root para tomar sus estilos)
  */
-// resaltado: { vuelos, aeropuerto } controlado desde afuera (p. ej. el pedido elegido en "Mis envíos")
+// resaltado: { vuelos, aeropuerto } controlado desde afuera (p. ej. el pedido elegido en "Mis pedidos")
 export default function ScenarioWorkspace({ escenario, nowMs, controles, overlays, mostrarVuelos = true, mostrarFlota = true, mostrarPanel = true, resaltado = null, bloqueo = null, children }) {
   const mapRef = useRef(null);
   const [collapsed, setCollapsed] = useState(true);
@@ -172,7 +172,6 @@ export default function ScenarioWorkspace({ escenario, nowMs, controles, overlay
 
       <section className="contenido">
         <div className="map-and-info">
-          {controles}
           <div className="map-wrapper">
             <ScenarioMap
               mapRef={mapRef}
@@ -195,9 +194,11 @@ export default function ScenarioWorkspace({ escenario, nowMs, controles, overlay
             {mostrarFlota && <FleetOverlay activos={vista.activeFlights.length} fleet={vista.fleet} />}
             {overlays}
           </div>
+          {/* El orden importa: la carga tapa el mapa y los controles van sobre ella */}
+          {bloqueo}
+          {controles}
         </div>
       </section>
-      {bloqueo}
     </div>
     {children}
     </div>

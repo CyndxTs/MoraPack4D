@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { escuchar } from "../auth/eventos";
+import { avisarError } from "../tareas/bus";
 
 /**
  * Catálogos chicos que se piden completos (aeropuertos, países). Se guardan en memoria durante la sesión:
@@ -33,21 +34,19 @@ export function invalidarCatalogo(clave) {
   oyentes.forEach((fn) => fn(clave, "invalidado"));
 }
 
-export function useCatalogo(clave, cargar, { onError } = {}) {
+export function useCatalogo(clave, cargar, { tituloError } = {}) {
   const [datos, setDatos] = useState(() => cache.get(clave) ?? null);
   const [cargando, setCargando] = useState(() => !cache.has(clave));
   const cargarRef = useRef(cargar);
   cargarRef.current = cargar;
-  const errorRef = useRef(onError);
-  errorRef.current = onError;
 
   const pedir = useCallback((forzar) => {
     setCargando(true);
     return cargarCatalogo(clave, () => cargarRef.current(), { forzar })
       .then((d) => { setDatos(d); return d; })
-      .catch((e) => { errorRef.current?.(e); })
+      .catch((e) => { if (tituloError) avisarError(tituloError, e, () => pedir(true)); })
       .finally(() => setCargando(false));
-  }, [clave]);
+  }, [clave, tituloError]);
 
   useEffect(() => {
     if (cache.has(clave)) { setDatos(cache.get(clave)); setCargando(false); } else pedir(false);

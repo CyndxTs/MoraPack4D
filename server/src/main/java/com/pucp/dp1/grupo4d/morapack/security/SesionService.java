@@ -180,8 +180,8 @@ public class SesionService {
         }
     }
 
-    // Limpieza cada 20 min: sesiones y códigos caducados; marcas de invalidación más viejas que un token de acceso
-    @Scheduled(cron = "0 */20 * * * *", zone = "UTC")
+    // Limpieza cada 30 min: sesiones y códigos caducados; marcas de invalidación más viejas que un token de acceso
+    @Scheduled(cron = "0 */30 * * * *", zone = "UTC")
     @Transactional
     public void limpiar() {
         LocalDateTime corte = LocalDateTime.now().minusDays(1);

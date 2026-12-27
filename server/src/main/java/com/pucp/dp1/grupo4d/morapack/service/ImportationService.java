@@ -118,6 +118,11 @@ public class ImportationService {
     }
     private final java.util.Map<String, Seguimiento> seguimientos = new java.util.concurrent.ConcurrentHashMap<>();
 
+    // "Se importaron 4780 pedidos y se omitieron 20."
+    public static String resultado(int importados, String tipo, int omitidos) {
+        return omitidos > 0 ? String.format("Se importaron %d %s y se omitieron %d.", importados, tipo, omitidos) : String.format("Se importaron %d %s.", importados, tipo);
+    }
+
     public ProgressPayload lectura(String progressDestination, int leidas, int totalLineas) {
         Seguimiento s = seguimientos.computeIfAbsent(progressDestination, k -> new Seguimiento());
         s.totalLineas = Math.max(1, totalLineas);

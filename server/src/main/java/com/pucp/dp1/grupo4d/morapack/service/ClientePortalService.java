@@ -122,8 +122,8 @@ public class ClientePortalService {
         boolean entregado = Boolean.TRUE.equals(pedido.getFueAtendido());
         if (!entregado) g4dService.programarReplanificacion(false, espacio);
         GenericResponse response = new GenericResponse(true, entregado
-                ? String.format("Pedido %s registrado y entregado en la sede de %s.", pedido.getCodigo(), pedido.getDestino().getCiudad())
-                : String.format("Pedido %s registrado. Te avisaremos su ruta en cuanto se planifique.", pedido.getCodigo()));
+                ? String.format("El pedido %s se registró y se entregó en la sede de %s.", pedido.getCodigo(), pedido.getDestino().getCiudad())
+                : String.format("Pedido %s registrado.", pedido.getCodigo()));
         response.setToken(pedido.getCodigo());
         return response;
     }

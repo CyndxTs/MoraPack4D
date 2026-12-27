@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from "react";
+import { BotonServidor } from "../../servidor/Servidor";
 import {
   BarraFiltros, BotonRecargar, Campo, Confirmacion, ConfirmarBaja, Etiqueta, IconoMas, Modal, PaginaGestion, Paginador, Segmentado, Selector, Tabla,
 } from "../../components/Gestion/Gestion";
 import { cambiarEstadoUsuario, cambiarRolUsuario, crearUsuario, filtrarUsuariosPagina, listarDemosPagina, usePaises } from "../../api/catalogos";
-import { conTarea, olvidarProceso, revisarProcesos } from "../../tareas/bus";
+import { conTarea, olvidarProceso, revisarProcesos, avisarError } from "../../tareas/bus";
 import { useTareas } from "../../tareas/TareasContext";
 import { usePaginado } from "../../paginacion/usePaginado";
 import { esSoloLectura } from "../../auth/demo";
@@ -22,12 +23,11 @@ const FILTRO_ESTADO = [{ value: "", label: "Todos" }, { value: "ONLINE", label: 
 const PREFIJO = { CLIENTE: "0000001", TRABAJADOR: "TRA0001", ADMINISTRADOR: "ADM0001" };
 
 // Acción confirmada que corre como tarea del panel (el modal se cierra al confirmar)
-export function ejecutarComoTarea(titulo, fn, alTerminar) {
-  conTarea({ titulo, despues: () => alTerminar?.() }, fn).catch(() => {});
+export function ejecutarComoTarea(textos, fn, alTerminar) {
+  conTarea({ ...textos, despues: () => alTerminar?.() }, fn).catch(() => {});
 }
 
 export default function Usuarios() {
-  const notify = useNotify();
   const { usuario: yo } = useAuth();
   const [borrador, setBorrador] = useState(VACIOS);
   const [panel, setPanel] = useState(false);
@@ -41,7 +41,6 @@ export default function Usuarios() {
     etiqueta: "usuarios",
     filtrosIniciales: VACIOS,
     cargar: ({ texto, tipoUsuario, estado, pais }, pag, tam) => filtrarUsuariosPagina({ correo: texto || null, tipoUsuario: tipoUsuario || null, estado: estado || null, pais: pais.trim() || null }, pag, tam),
-    onError: (e) => notify("danger", e.message),
   });
   const aplicados = tabla.filtros;
   const aplicar = (f = borrador) => { tabla.setFiltros(f); setBorrador(f); setPanel(false); };
@@ -52,7 +51,7 @@ export default function Usuarios() {
 
   const esYo = (u) => u.codigo === yo?.codigo;
   const alTerminar = () => { invalidarPaginado("usuarios"); revisarProcesos(); };
-  const habilitar = (u) => ejecutarComoTarea(u.enBaja ? `Deshaciendo la baja de ${u.nombres}` : `Habilitando a ${u.nombres}`, () => cambiarEstadoUsuario(u.codigo, "OFFLINE"), () => { olvidarProceso(`usuario:${u.codigo}`); alTerminar(); });
+  const habilitar = (u) => ejecutarComoTarea({ titulo: "Habilitando usuario", detalle: `Se está habilitando la cuenta de ${u.nombres}.`, tituloOk: "Usuario habilitado", tituloError: "No se pudo habilitar al usuario", fallo: `La cuenta de ${u.nombres} no se habilitó` }, () => cambiarEstadoUsuario(u.codigo, "OFFLINE"), () => { olvidarProceso(`usuario:${u.codigo}`); alTerminar(); });
   const columnas = [
     { label: "Código", key: "codigo", render: (u) => <span className="codigo">{u.codigo}</span> },
     { label: "Nombre", key: "nombres", render: (u) => <>{u.nombres} {u.apellidos ?? ""}{esYo(u) && <span className="tenue"> (tú)</span>}</> },
@@ -71,11 +70,11 @@ export default function Usuarios() {
       render: (u) => {
         if (esYo(u) || u.fechaHoraEliminacion) return null;
         if (u.esDemo) return <span className="tenue">Cuenta demo</span>;
-        if (u.enBaja || u.estado === "DISABLED") return <button type="button" className="accion-tabla" onClick={() => habilitar(u)}>{u.enBaja ? "Deshacer" : "Habilitar"}</button>;
+        if (u.enBaja || u.estado === "DISABLED") return <BotonServidor type="button" className="accion-tabla" onClick={() => habilitar(u)}>{u.enBaja ? "Deshacer" : "Habilitar"}</BotonServidor>;
         return (
           <>
-            <button type="button" className="accion-tabla" onClick={() => setModal({ rol: u })}>Cambiar rol</button>
-            <button type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ deshabilitar: u })}>Deshabilitar</button>
+            <BotonServidor type="button" className="accion-tabla" onClick={() => setModal({ rol: u })}>Cambiar rol</BotonServidor>
+            <BotonServidor type="button" className="accion-tabla accion-tabla--peligro" onClick={() => setModal({ deshabilitar: u })}>Deshabilitar</BotonServidor>
           </>
         );
       },
@@ -87,7 +86,7 @@ export default function Usuarios() {
     <PaginaGestion
       titulo="Usuarios"
       descripcion="Los clientes se registran solos. Aquí se crean trabajadores y administradores, y se cambian roles. Al cambiar de rol, el usuario recibe el siguiente código libre de su nuevo rol."
-      acciones={soloLectura ? null : <button type="button" className="boton boton--primario" onClick={() => setModal("crear")}><IconoMas /> Crear usuario</button>}
+      acciones={soloLectura ? null : <BotonServidor type="button" className="boton boton--primario" onClick={() => setModal("crear")}><IconoMas /> Crear usuario</BotonServidor>}
     >
       <BarraFiltros
         onRecargar={tabla.recargar} recargando={tabla.recargando}
@@ -112,7 +111,7 @@ export default function Usuarios() {
       {modal?.rol && <CambiarRol usuario={modal.rol} onCerrar={() => setModal(null)} onConfirmar={(rol) => {
         const u = modal.rol;
         setModal(null);
-        ejecutarComoTarea(`Cambiando el rol de ${u.nombres}`, () => cambiarRolUsuario(u.codigo, rol), alTerminar);
+        ejecutarComoTarea({ titulo: "Cambiando rol de usuario", detalle: `Se está cambiando el rol de ${u.nombres}.`, tituloOk: "Rol de usuario cambiado", detalleOk: `El rol de ${u.nombres} se cambió a ${ETIQUETA_ROL[rol].toLowerCase()}.`, tituloError: "No se pudo cambiar el rol", fallo: `El rol de ${u.nombres} no se cambió` }, () => cambiarRolUsuario(u.codigo, rol), alTerminar);
       }} />}
       {modal?.deshabilitar && (
         <ConfirmarBaja accion="Deshabilitar"
@@ -123,7 +122,7 @@ export default function Usuarios() {
           onConfirmar={() => {
             const u = modal.deshabilitar;
             setModal(null);
-            ejecutarComoTarea(`Deshabilitando a ${u.nombres}`, () => cambiarEstadoUsuario(u.codigo, "DISABLED"), alTerminar);
+            ejecutarComoTarea({ titulo: "Deshabilitando usuario", detalle: `Se está deshabilitando la cuenta de ${u.nombres}.`, tituloOk: "Baja del usuario registrada", tituloError: "No se pudo deshabilitar al usuario", fallo: `La cuenta de ${u.nombres} no se deshabilitó` }, () => cambiarEstadoUsuario(u.codigo, "DISABLED"), alTerminar);
           }} />
       )}
 
@@ -134,8 +133,7 @@ export default function Usuarios() {
 
 // Demos abiertas y su rastro: queda una línea por demo aunque sus datos ya se hayan borrado
 function Demos() {
-  const notify = useNotify();
-  const tabla = usePaginado({ recurso: "demos", filtros: {}, cargarBloque: listarDemosPagina, onError: (e) => notify("danger", e.message) });
+  const tabla = usePaginado({ recurso: "demos", filtros: {}, cargarBloque: listarDemosPagina, onError: (e) => avisarError("No se pudo cargar la tabla", e, () => tabla.recargar()) });
   const columnas = [
     { label: "Código", key: "codigo", render: (d) => <span className="codigo">{d.codigo}</span> },
     { label: "Roles usados", key: "roles", render: (d) => (d.roles ?? "").split(",").map((r) => ETIQUETA_ROL[r] ?? r).join(", ") },
@@ -176,7 +174,7 @@ function CambiarRol({ usuario, onCerrar, onConfirmar }) {
     <Modal titulo={`Rol de ${usuario.nombres}`} descripcion={`${usuario.correo} · ${usuario.codigo}`} onCerrar={onCerrar} ancho="angosto"
       pie={<>
         <button type="button" className="boton boton--fantasma" onClick={onCerrar}>Cancelar</button>
-        <button type="button" className="boton boton--primario" disabled={rol === usuario.tipoUsuario} onClick={() => setConfirmar(true)}>Continuar</button>
+        <BotonServidor type="button" className="boton boton--primario" disabled={rol === usuario.tipoUsuario} onClick={() => setConfirmar(true)}>Continuar</BotonServidor>
       </>}>
       <Segmentado completo nombre="Rol" value={rol} onChange={setRol}
         opciones={[{ value: ROLES.CLIENTE, label: "Cliente" }, { value: ROLES.TRABAJADOR, label: "Trabajador" }, { value: ROLES.ADMINISTRADOR, label: "Administrador" }]} />
@@ -206,7 +204,7 @@ function CrearUsuario({ onCerrar, onListo }) {
     setError(null);
     try {
       const r = await crearUsuario(f);
-      notify("success", r.mensaje);
+      notify("success", "Usuario creado", r.mensaje);
       onListo();
     } catch (e) {
       setError(e.message);
@@ -218,7 +216,7 @@ function CrearUsuario({ onCerrar, onListo }) {
     <Modal titulo="Crear usuario" descripcion="El usuario podrá cambiar su contraseña en Mi cuenta o con “¿Olvidaste tu contraseña?”." onCerrar={onCerrar} bloqueado={enviando} ancho="ancho"
       pie={<>
         <button type="button" className="boton boton--fantasma" onClick={onCerrar} disabled={enviando}>Cancelar</button>
-        <button type="button" className="boton boton--primario" onClick={crear} disabled={enviando}>{enviando ? "Creando..." : "Crear usuario"}</button>
+        <BotonServidor type="button" className="boton boton--primario" onClick={crear} disabled={enviando}>{enviando ? "Creando..." : "Crear usuario"}</BotonServidor>
       </>}>
       <Segmentado completo nombre="Rol" value={f.rol} onChange={set("rol")}
         opciones={[{ value: ROLES.TRABAJADOR, label: "Trabajador" }, { value: ROLES.ADMINISTRADOR, label: "Administrador" }, { value: ROLES.CLIENTE, label: "Cliente" }]} />

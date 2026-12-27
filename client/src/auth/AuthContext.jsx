@@ -4,6 +4,7 @@ import { SESION_STORAGE_KEY } from "../config";
 import { useNotify } from "../notifications/NotificationContext";
 import { actualizarUsuarioEnSesion, borrarSesion, guardarSesion, leerSesion } from "./session";
 import { emitir, escuchar } from "./eventos";
+import { recordarVerificacion } from "../servidor/estado";
 import { guardarCodigoDemo, leerCodigoDemo } from "./demo";
 import { setZona } from "../utils/zona";
 
@@ -75,6 +76,7 @@ export function AuthProvider({ children }) {
     if (anterior && anterior.tokenRefresco !== respuesta.tokenRefresco) {
       api.cerrarSesion(anterior.tokenRefresco).catch(() => {});
     }
+    recordarVerificacion(respuesta.verificarSalud);
     guardarCodigoDemo(respuesta.codigoDemo);
     guardarSesion(respuesta);
     return respuesta.usuario;

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { AvisoServidor, BotonServidor } from "../../../servidor/Servidor";
 import { useAuth } from "../../../auth/AuthContext";
 import { ETIQUETA_ROL } from "../../../auth/session";
 import * as api from "../../../api/auth";
@@ -43,7 +44,7 @@ export default function MiCuenta() {
       const r = await api.actualizarPerfil(perfil);
       setCuenta(r.usuario);
       actualizarUsuario(r.usuario);
-      notify("success", r.mensaje);
+      notify("success", "Datos actualizados", r.mensaje);
     } catch (err) {
       setErrorPerfil(err.message);
     } finally {
@@ -67,7 +68,7 @@ export default function MiCuenta() {
       setCuenta(r.usuario);
       actualizarUsuario(r.usuario);
       setClave({ contraseniaActual: "", contrasenia: "", confirmacion: "" });
-      notify("success", r.mensaje);
+      notify("success", "Contraseña actualizada", r.mensaje);
     } catch (err) {
       setErrorClave(err.message);
     } finally {
@@ -105,9 +106,9 @@ export default function MiCuenta() {
           <Campo label="Correo" type="email" value={cuenta.correo} onChange={() => {}} disabled hint="El correo no se puede cambiar." />
           <SelectPais value={perfil.pais} onChange={(v) => setPerfil((p) => ({ ...p, pais: v }))} paises={paises} disabled={guardando === "perfil"} />
           {errorPerfil && <p className="auth-msg auth-msg--error" role="alert">{errorPerfil}</p>}
-          <button type="submit" className="auth-primario" disabled={!cambiosPerfil || guardando === "perfil" || !perfil.nombres.trim() || !perfil.pais}>
+          <BotonServidor type="submit" className="auth-primario" disabled={!cambiosPerfil || guardando === "perfil" || !perfil.nombres.trim() || !perfil.pais}>
             {guardando === "perfil" ? "Guardando..." : "Guardar cambios"}
-          </button>
+          </BotonServidor>
         </form>
 
         <form className="mi-cuenta__tarjeta" onSubmit={pedirCambioDeClave} noValidate>
@@ -119,9 +120,9 @@ export default function MiCuenta() {
           <Campo req label="Nueva contraseña" type="password" value={clave.contrasenia} onChange={(v) => setClave((c) => ({ ...c, contrasenia: v }))} autoComplete="new-password" disabled={guardando === "clave"} hint="Mínimo 8 caracteres" />
           <Campo req label="Repite la nueva contraseña" type="password" value={clave.confirmacion} onChange={(v) => setClave((c) => ({ ...c, confirmacion: v }))} autoComplete="new-password" disabled={guardando === "clave"} />
           {errorClave && <p className="auth-msg auth-msg--error" role="alert">{errorClave}</p>}
-          <button type="submit" className="auth-primario" disabled={guardando === "clave" || clave.contrasenia.length < 8 || !clave.confirmacion || (tieneContrasenia && !clave.contraseniaActual)}>
+          <BotonServidor type="submit" className="auth-primario" disabled={guardando === "clave" || clave.contrasenia.length < 8 || !clave.confirmacion || (tieneContrasenia && !clave.contraseniaActual)}>
             {guardando === "clave" ? "Guardando..." : tieneContrasenia ? "Cambiar contraseña" : "Crear contraseña"}
-          </button>
+          </BotonServidor>
         </form>
       </div>
       {confirmarClave && (

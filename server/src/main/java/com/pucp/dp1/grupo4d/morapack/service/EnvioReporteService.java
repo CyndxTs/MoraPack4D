@@ -101,7 +101,7 @@ public class EnvioReporteService {
                 """.formatted(esPdf ? "PDF" : "texto", nombre));
             correoService.enviar(destino, String.format("MoraPack · %s", titulo), html,
                     String.format("%s de MoraPack adjunto (%s).", titulo, nombre), List.of(new CorreoService.Adjunto(nombre, contenido)));
-            communicationService.enviar(estado, new StatusPayload(EstadoEjecucion.DETENIDO, EstadoFinalizacion.EXITOSO, String.format("Reporte enviado a %s.", destino)));
+            communicationService.enviar(estado, new StatusPayload(EstadoEjecucion.DETENIDO, EstadoFinalizacion.EXITOSO, String.format("El reporte se envió a %s.", destino)));
         } catch (Exception e) {
             String mensaje = (e instanceof G4DException && e.getMessage() != null) ? e.getMessage() : "No se pudo enviar el reporte por correo.";
             communicationService.enviar(estado, new StatusPayload(EstadoEjecucion.DETENIDO, EstadoFinalizacion.ERRONEO, mensaje));

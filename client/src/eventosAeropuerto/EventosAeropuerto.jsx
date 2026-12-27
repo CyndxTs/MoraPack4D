@@ -1,7 +1,7 @@
 import React, { useState } from "react";
+import { BotonServidor } from "../servidor/Servidor";
 import { BarraFiltros, Campo, Confirmacion, Etiqueta, IconoMas, Paginador, Segmentado, Tabla } from "../components/Gestion/Gestion";
 import { anularEventoAeropuerto, buscarEventosAeropuertoPagina } from "../api/catalogos";
-import { useNotify } from "../notifications/NotificationContext";
 import { useTablaServidor } from "../paginacion/useTablaServidor";
 import { conTarea, olvidarProceso } from "../tareas/bus";
 import { fechaServerALocal } from "../utils/fechas";
@@ -13,19 +13,19 @@ const ESCENARIOS = [{ value: "", label: "Todos" }, { value: "OPERACION", label: 
 const ESTADOS = [{ value: "", label: "Todos" }, ...["PROGRAMADO", "EN_PROCESO", "APLICADO"].map((e) => ({ value: e, label: ESTADOS_EVENTO[e][1] }))];
 
 // Anular un evento que aún no se aplica (también desde la fila de su aeropuerto)
-export function anularEventoDeAeropuerto(codigo, nombre, codAeropuerto, tipo) {
-  const anular = () => conTarea({ titulo: `Anulando: ${nombre}`, despues: () => { olvidarProceso(`evento-aeropuerto:${codigo}`); refrescarEventosAeropuerto(); } }, () => anularEventoAeropuerto(codigo));
-  (codAeropuerto ? conAeropuertoActualizando(codAeropuerto, tipo, anular) : anular()).catch(() => {});
+export function anularEventoDeAeropuerto(codigo, codAeropuerto, tipo) {
+  const sujeto = `${TIPOS_AEROPUERTO[tipo]?.sujeto ?? "El evento"} de ${codAeropuerto}`;
+  const anular = () => conTarea({ titulo: "Anulando evento de aeropuerto", detalle: `Se está anulando ${sujeto.replace(/^./, (c) => c.toLowerCase())}.`, tituloOk: "Evento de aeropuerto anulado", detalleOk: `${sujeto} se anuló correctamente.`, tituloError: "No se pudo anular el evento", fallo: `${sujeto} no se anuló`, despues: () => { olvidarProceso(`evento-aeropuerto:${codigo}`); refrescarEventosAeropuerto(); } }, () => anularEventoAeropuerto(codigo));
+  conAeropuertoActualizando(codAeropuerto, tipo, anular).catch(() => {});
 }
 
 // Sección "Eventos" de la pantalla Aeropuertos (solo el administrador): cierres, reaperturas y cambios de sede.
 export default function EventosAeropuerto({ soloOperacion = false, soloLectura = false }) {
-  const notify = useNotify();
   const inicial = { filtro: soloOperacion ? "OPERACION" : "", tipo: "", estado: "" };
   const [borrador, setBorrador] = useState(inicial);
   const [panel, setPanel] = useState(false);
   const [modal, setModal] = useState(null); // "registrar" | { anular }
-  const tabla = useTablaServidor({ recurso: "eventos-aeropuerto", etiqueta: "eventos de aeropuerto", filtrosIniciales: inicial, cargar: buscarEventosAeropuertoPagina, onError: (e) => notify("danger", e.message) });
+  const tabla = useTablaServidor({ recurso: "eventos-aeropuerto", etiqueta: "eventos de aeropuerto", filtrosIniciales: inicial, cargar: buscarEventosAeropuertoPagina });
   const aplicar = (f = borrador) => { tabla.setFiltros(f); setBorrador(f); setPanel(false); };
   const activos = [
     !soloOperacion && tabla.filtros.filtro && { clave: "filtro", texto: tabla.filtros.filtro === "OPERACION" ? "Operación" : "Simulación" },
@@ -45,7 +45,7 @@ export default function EventosAeropuerto({ soloOperacion = false, soloLectura =
     { label: "Registrado por", key: "codUsuario", render: (ev) => ev.codUsuario ?? <span className="tenue">—</span> },
     ...(soloLectura ? [] : [{
       label: "", key: "acciones", alinear: "derecha",
-      render: (ev) => (porAplicar(ev) ? <button type="button" className="accion-tabla" onClick={() => setModal({ anular: ev })}>{ev.estado === "EN_PROCESO" ? "Deshacer" : "Anular"}</button> : null),
+      render: (ev) => (porAplicar(ev) ? <BotonServidor type="button" className="accion-tabla" onClick={() => setModal({ anular: ev })}>{ev.estado === "EN_PROCESO" ? "Deshacer" : "Anular"}</BotonServidor> : null),
     }]),
   ];
   const nombre = (ev) => `${TIPOS_AEROPUERTO[ev.tipo]?.texto ?? ev.tipo} de ${ev.codAeropuerto}`;
@@ -57,7 +57,7 @@ export default function EventosAeropuerto({ soloOperacion = false, soloLectura =
           <h2 id="eventos-aeropuerto">Eventos</h2>
           <p>Cierres, reaperturas y cambios de sede. Uno en proceso se aplica cuando terminan los envíos que ya estaban aceptados.</p>
         </div>
-        {!soloLectura && <button type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar evento</button>}
+        {!soloLectura && <BotonServidor type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar evento</BotonServidor>}
       </header>
       <BarraFiltros
         onRecargar={tabla.recargar} recargando={tabla.recargando}
@@ -83,7 +83,7 @@ export default function EventosAeropuerto({ soloOperacion = false, soloLectura =
       {modal?.anular && (
         <Confirmacion titulo={`Anular: ${nombre(modal.anular).toLowerCase()}`} accion="Anular evento" peligro
           mensaje="El evento aún no se aplica: al anularlo, el aeropuerto sigue como está."
-          onCerrar={() => setModal(null)} onConfirmar={() => { const ev = modal.anular; setModal(null); anularEventoDeAeropuerto(ev.codigo, nombre(ev), ev.codAeropuerto, ev.tipo); }} />
+          onCerrar={() => setModal(null)} onConfirmar={() => { const ev = modal.anular; setModal(null); anularEventoDeAeropuerto(ev.codigo, ev.codAeropuerto, ev.tipo); }} />
       )}
     </section>
   );

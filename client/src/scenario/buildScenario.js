@@ -146,8 +146,9 @@ export function aplicarSolucion(prev, solucion, nowMs, { acumular = false } = {}
           loteTamanio: lote.tamanio,
           loteEstado: lote.estado,
           vuelos: lpr.codVuelos?.length ? lpr.codVuelos : ruta?.codVuelos || [],
-          origenCode: ruta?.codOrigen,
-          destinoCode: ruta?.codDestino,
+          // Un pedido ya entregado que se repite trae sus vuelos pero no su ruta
+          origenCode: ruta?.codOrigen ?? vuelosPorCodigo.get(lpr.codVuelos?.[0])?.origin.code,
+          destinoCode: ruta?.codDestino ?? vuelosPorCodigo.get(lpr.codVuelos?.at(-1))?.destination.code,
           origenNombre: airports[ruta?.codOrigen]?.city || ruta?.codOrigen,
           destinoNombre: airports[ruta?.codDestino]?.city || ruta?.codDestino,
         };

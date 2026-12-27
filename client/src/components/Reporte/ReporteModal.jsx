@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from "react";
+import { BotonServidor } from "../../servidor/Servidor";
 import { Modal, Segmentado } from "../Gestion/Gestion";
 import { descargarReporte, enviarReportePorCorreo, pdfDe, previsualizarPdf, previsualizarReporte } from "../../api/escenarios";
 import { esperarEnvio, prepararSeguimientoDeEnvios } from "../../realtime/exportaciones";
 import { useNotify } from "../../notifications/NotificationContext";
+import { avisarError } from "../../tareas/bus";
 import { useAuth } from "../../auth/AuthContext";
 import "./reporte.scss";
 
@@ -14,8 +16,9 @@ const CORREO = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
  * descargar el formato elegido o enviarlo por correo.
  *  - archivo: { nombre: "<prefijo>__<id>.txt", ruta }
  *  - onCerrar({ enviado }): enviado = true si el server ya borró los archivos tras el envío
+ *  - onReintentar: genera el reporte otra vez si el correo no salió (el server ya lo borró)
  */
-export default function ReporteModal({ titulo = "Reporte", descripcion, archivo, aviso, onCerrar }) {
+export default function ReporteModal({ titulo = "Reporte", descripcion, archivo, aviso, onCerrar, onReintentar }) {
   const notify = useNotify();
   const { codigoDemo } = useAuth(); // las demos no envían correos
   const [formato, setFormato] = useState("pdf");
@@ -46,7 +49,7 @@ export default function ReporteModal({ titulo = "Reporte", descripcion, archivo,
 
   const descargar = async () => {
     setDescargando(true);
-    try { await descargarReporte(actual); } catch (e) { notify("danger", e.message); } finally { setDescargando(false); }
+    try { await descargarReporte(actual); } catch (e) { avisarError("No se pudo descargar el reporte", e, descargar); } finally { setDescargando(false); }
   };
 
   const enviar = async () => {
@@ -58,9 +61,9 @@ export default function ReporteModal({ titulo = "Reporte", descripcion, archivo,
       await prepararSeguimientoDeEnvios();
       const id = await enviarReportePorCorreo(actual.nombre, destino);
       const fin = await esperarEnvio(id);
-      if (fin.estadoFinalizacion === "EXITOSO") notify("success", fin.mensaje || `Reporte enviado a ${destino}.`);
-      else if (fin.estadoFinalizacion === "ERRONEO") notify("danger", fin.mensaje || "No se pudo enviar el reporte.");
-      else notify("warning", "No se pudo confirmar el envío. Revisa la bandeja del destinatario.");
+      if (fin.estadoFinalizacion === "EXITOSO") notify("success", "Reporte enviado al correo", `El reporte se envió a ${destino}.`);
+      else if (fin.estadoFinalizacion === "ERRONEO") avisarError("No se pudo enviar el reporte", new Error("Ocurrió un error al enviar el correo."), onReintentar);
+      else notify("warning", "Envío sin confirmar", "No se recibió la confirmación del envío.");
       // Tras la respuesta de Brevo el server ya borró el reporte: el modal se cierra
       onCerrar({ enviado: true });
     } catch (e) {
@@ -72,17 +75,17 @@ export default function ReporteModal({ titulo = "Reporte", descripcion, archivo,
   const pie = modoCorreo ? (
     <>
       <button type="button" className="boton boton--fantasma" onClick={() => setModoCorreo(false)} disabled={enviando}>Volver</button>
-      <button type="button" className="boton boton--primario" onClick={enviar} disabled={enviando}>
+      <BotonServidor type="button" className="boton boton--primario" onClick={enviar} disabled={enviando}>
         {enviando ? "Enviando..." : `Enviar ${formato === "pdf" ? "PDF" : "TXT"}`}
-      </button>
+      </BotonServidor>
     </>
   ) : (
     <>
       <button type="button" className="boton boton--fantasma" onClick={() => onCerrar({ enviado: false })}>Cerrar</button>
       {!codigoDemo && <button type="button" className="boton boton--fantasma" onClick={() => setModoCorreo(true)}>Enviar por correo</button>}
-      <button type="button" className="boton boton--primario" onClick={descargar} disabled={descargando}>
+      <BotonServidor type="button" className="boton boton--primario" onClick={descargar} disabled={descargando}>
         {descargando ? "Descargando..." : `Descargar ${formato === "pdf" ? "PDF" : "TXT"}`}
-      </button>
+      </BotonServidor>
     </>
   );
 

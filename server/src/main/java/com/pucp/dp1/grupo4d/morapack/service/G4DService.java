@@ -576,7 +576,7 @@ public class G4DService {
         String codUsuario = codigoDeSesion();
         int maxSimulaciones = limite(ParametrosEntity::getMaxSimulacionesUsuario, 3);
         if (contarSimulacionesDe(codUsuario) >= maxSimulaciones) {
-            throw new G4DException(String.format("Ya tienes %d simulaciones en curso. Cierra una para iniciar otra.", maxSimulaciones));
+            throw new G4DException(String.format("Ya tienes %d simulaciones en curso.", maxSimulaciones));
         }
         GenericResponse response  = new GenericResponse(true, "Simulacion iniciada!");
         String idTransaccion = response.getToken().substring(4);
@@ -865,7 +865,8 @@ public class G4DService {
             op.estado = "LISTA";
             version = ++op.version;
         }
-        communicationService.enviar(Espacio.topico(op.espacio, "/topic/operation"), new SolutionPayload(solucion, "LISTA", version, false));
+        // A los trabajadores solo se les avisa que hay un plan nuevo: cada uno lo pide cuando está en la pantalla Operación
+        communicationService.enviar(Espacio.topico(op.espacio, "/topic/operation"), new SolutionPayload(null, "LISTA", version, false));
         for (String codCliente : FiltroSolucionCliente.clientesDe(solucion)) {
             communicationService.enviar(Espacio.topico(op.espacio, String.format("/topic/cliente/%s/operacion", codCliente)),
                     new SolutionPayload(FiltroSolucionCliente.filtrar(solucion, codCliente), "LISTA", version, false));
@@ -1260,8 +1261,9 @@ public class G4DService {
     // - Parámetros propios de la simulación: los de la operación, pero sin replanificar nada (probabilidad 0): lo que ya
     //   tiene ruta se queda con ella y solo se planifican los pedidos del cliente que aún no la tienen.
     // - Misma ventana temporal con la que se carga la operación.
+    // - 'codigos': los pedidos que eligió (null = todos los que tiene en curso).
     // - Al cliente se le devuelven sus pedidos en curso (los que ya llegaron a destino no).
-    public SolucionDTO simularEntregas(String idTransaccion, String espacio, String codCliente, LocalDateTime inicio) {
+    public SolucionDTO simularEntregas(String idTransaccion, String espacio, String codCliente, LocalDateTime inicio, Set<String> codigos) {
         candadoDeDatos.readLock().lock();
         try {
             ParametrosDTO parametros = this.parametrosDeOperacion(espacio);
@@ -1273,7 +1275,7 @@ public class G4DService {
             Problematica problematica = contextService.getUpdatedProblematic(idTransaccion, espacio, null, false, parametros,
                     ahora.minusMinutes(desfaseTemporal), ahora, inicio, inicio, TipoEscenario.OPERACION, null);
             // Los vuelos y almacenes ya descuentan lo de los demás clientes: solo se enrutan los pedidos de este
-            problematica.pedidos.removeIf(p -> p.getCliente() == null || !codCliente.equals(p.getCliente().getCodigo()));
+            problematica.pedidos.removeIf(p -> p.getCliente() == null || !codCliente.equals(p.getCliente().getCodigo()) || (codigos != null && !codigos.contains(p.getCodigo())));
             problematica.probabilidadDeReplanificacion = 0.0;
             if (problematica.pedidos.isEmpty()) throw new G4DException("No tienes pedidos en curso para simular.");
             if (problematica.planes.isEmpty()) throw new G4DException("Todavía no hay planes de vuelo cargados, así que no se puede planificar la entrega.");

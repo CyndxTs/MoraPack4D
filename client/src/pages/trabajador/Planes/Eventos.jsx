@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { BotonServidor } from "../../../servidor/Servidor";
 import {
   BarraFiltros, Campo, ConfirmarBaja, Etiqueta, IconoMas, Modal, ModoRegistro, OmitirErrores, Paginador, Segmentado, Selector, Tabla, ZonaArchivo, capaLimiteImportaciones,
 } from "../../../components/Gestion/Gestion";
@@ -11,7 +12,7 @@ import { registrarEvento, TIPO_ARCHIVO } from "../../../api/importacion";
 import { useNotify } from "../../../notifications/NotificationContext";
 import { fechaServerALocal, fromInputs, horaUTCALocal, parseServerDateTime, toInputDate, toServerDateTime } from "../../../utils/fechas";
 import { zonaCorta, zonaLarga } from "../../../utils/zona";
-import { conTarea } from "../../../tareas/bus";
+import { conTarea, esPendiente } from "../../../tareas/bus";
 import { useAuth } from "../../../auth/AuthContext";
 
 const TIPOS_EVENTO = { CANCELACION: ["alerta", "Cancelación"], REPROGRAMACION: ["aviso", "Reprogramación"], REAJUSTE_CAPACIDAD: ["info", "Reajuste de capacidad"] };
@@ -26,7 +27,6 @@ const yaDespego = (ev) => { const t = parseServerDateTime(ev.fechaHoraInicio); r
 
 // Eventos de vuelo (cancelación, reprogramación, reajuste): sección "Eventos" de la pantalla Planes. Búsqueda y paginación en la BD.
 export default function Eventos() {
-  const notify = useNotify();
   const { iniciar } = useImportaciones();
   const [borrador, setBorrador] = useState(VACIOS);
   const [panel, setPanel] = useState(false);
@@ -36,7 +36,6 @@ export default function Eventos() {
     etiqueta: "eventos",
     filtrosIniciales: VACIOS,
     cargar: buscarEventosPagina,
-    onError: (err) => notify("danger", err.message),
   });
   const aplicar = (f = borrador) => { tabla.setFiltros(f); setBorrador(f); setPanel(false); };
   const activos = [
@@ -58,8 +57,8 @@ export default function Eventos() {
       label: "", key: "acciones", alinear: "derecha",
       render: (ev) => (
         ev.anulacionSolicitada ? <Etiqueta tono="aviso">Anulación en proceso</Etiqueta> : (
-          <button type="button" className="accion-tabla accion-tabla--peligro" disabled={ev.tipoEscenario === "OPERACION" && yaDespego(ev)} title={ev.tipoEscenario === "OPERACION" && yaDespego(ev) ? "El vuelo ya despegó" : undefined}
-            onClick={() => setModal({ anular: ev })}>Anular</button>
+          <BotonServidor type="button" className="accion-tabla accion-tabla--peligro" disabled={ev.tipoEscenario === "OPERACION" && yaDespego(ev)} title={ev.tipoEscenario === "OPERACION" && yaDespego(ev) ? "El vuelo ya despegó" : undefined}
+            onClick={() => setModal({ anular: ev })}>Anular</BotonServidor>
         )
       ),
     },
@@ -74,7 +73,7 @@ export default function Eventos() {
           <h2 id="eventos-vuelo">Eventos</h2>
           <p>Cancelaciones, reprogramaciones y reajustes de capacidad de vuelos concretos.</p>
         </div>
-        <button type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar eventos</button>
+        <BotonServidor type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar eventos</BotonServidor>
       </header>
       <BarraFiltros
         onRecargar={tabla.recargar} recargando={tabla.recargando}
@@ -95,7 +94,7 @@ export default function Eventos() {
           onListo={() => { setModal(null); refrescar(); }}
           onImportar={(archivos, extra) => {
             setModal(null);
-            archivos.forEach((archivo) => iniciar({ archivo, request: { tipoArchivo: TIPO_ARCHIVO.EVENTOS, ...extra }, tipo: "EVENTOS" }).catch((err) => notify("danger", err.message)));
+            archivos.forEach((archivo) => iniciar({ archivo, request: { tipoArchivo: TIPO_ARCHIVO.EVENTOS, ...extra }, tipo: "EVENTOS" }));
           }}
         />
       )}
@@ -111,7 +110,7 @@ export default function Eventos() {
           onConfirmar={() => {
             const ev = modal.anular;
             setModal(null);
-            conTarea({ titulo: `Anulando el evento ${ev.codigo}`, despues: refrescar }, () => anularEvento(ev.codigo)).catch(() => {});
+            conTarea({ titulo: "Anulando evento", detalle: `Se está anulando el evento ${ev.codigo}.`, tituloOk: (r) => (esPendiente(r) ? "Anulación registrada" : "Evento anulado"), tituloError: "No se pudo anular el evento", fallo: `El evento ${ev.codigo} no se anuló`, despues: refrescar }, () => anularEvento(ev.codigo)).catch(() => {});
           }} />
       )}
     </section>
@@ -152,7 +151,7 @@ function RegistrarEventosModal({ onCerrar, onListo, onImportar }) {
   const [error, setError] = useState(null);
 
   // Se elige la ruta y solo se piden al server los planes de esa ruta (no todo el catálogo)
-  const { datos: aeropuertos } = useAeropuertos({ onError: (e) => notify("danger", e.message) });
+  const { datos: aeropuertos } = useAeropuertos();
   const [origen, setOrigen] = useState(null);
   const [destino, setDestino] = useState(null);
   useEffect(() => {
@@ -161,9 +160,9 @@ function RegistrarEventosModal({ onCerrar, onListo, onImportar }) {
     let vivo = true;
     buscarPlanesPagina({ codOrigen: origen, codDestino: destino, orden: "asc" }, 0, 200)
       .then(({ filas }) => { if (vivo) setPlanes(filas); })
-      .catch((e) => notify("danger", e.message));
+      .catch((e) => { if (vivo) setError(e.message); });
     return () => { vivo = false; };
-  }, [origen, destino, notify]);
+  }, [origen, destino]);
   const opcionesAeropuertos = useMemo(() => aeropuertos.map((a) => ({ value: a.codigo, label: `${a.codigo} · ${a.ciudad}`, detalle: a.pais })), [aeropuertos]);
   const opciones = useMemo(() => planes.map((p) => ({ value: p.codigo, label: `${p.codOrigen} → ${p.codDestino} · ${horaUTCALocal(p.horaSalida)}`, detalle: p.codigo })), [planes]);
   const plan = planes.find((p) => p.codigo === codPlan);
@@ -190,7 +189,7 @@ function RegistrarEventosModal({ onCerrar, onListo, onImportar }) {
     setError(null);
     try {
       await registrarEvento(dto);
-      notify("success", "Evento registrado.");
+      notify("success", "Evento registrado", `El evento del plan ${codPlan} se registró correctamente.`);
       onListo();
     } catch (e) {
       setError(e.message);
@@ -209,9 +208,9 @@ function RegistrarEventosModal({ onCerrar, onListo, onImportar }) {
     <Modal titulo="Registrar eventos de vuelo" capa={capaLimiteImportaciones(cupoImportaciones, maxImportaciones)}  descripcion="Afectan a un vuelo concreto de un plan." onCerrar={onCerrar} bloqueado={enviando} ancho="ancho"
       pie={<>
         <button type="button" className="boton boton--fantasma" onClick={onCerrar} disabled={enviando}>Cancelar</button>
-        <button type="button" className="boton boton--primario" disabled={enviando} onClick={() => (modo === "manual" ? registrar() : importar())}>
+        <BotonServidor type="button" className="boton boton--primario" disabled={enviando} onClick={() => (modo === "manual" ? registrar() : importar())}>
           {modo === "manual" ? (enviando ? "Registrando..." : "Registrar evento") : "Importar archivo"}
-        </button>
+        </BotonServidor>
       </>}>
       {/* Igual que pedidos: primero el escenario; operación solo a mano, simulación a mano o por archivo */}
       <Segmentado completo nombre="Escenario" opciones={ESCENARIOS} value={escenario}

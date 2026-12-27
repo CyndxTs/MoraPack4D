@@ -3,36 +3,39 @@ import { listarAeropuertosCliente, listarMisPedidos, obtenerCondiciones, obtener
 import { aplicarAlertas } from "../../scenario/alertas";
 import { escuchar } from "../../auth/eventos";
 import { ponerTarea } from "../../tareas/bus";
-import { invalidarPaginado } from "../../paginacion/usePaginado";
+import { parseServerDateTime } from "../../utils/fechas";
+import { metricasDe } from "./calculoMetricas";
+import { esEntregaDirecta } from "./estadoPedido";
 
 /**
  * Datos del espacio del cliente, compartidos entre pantallas y fuera de React: aeropuertos, su parte de la operación
- * y sus pedidos. Así ir y volver rápido entre "Mis envíos" y "Nuevo pedido" no repite peticiones.
- *  - La operación y los pedidos en curso se piden una vez al iniciar sesión (o al recargar la página). Después solo
- *    cambian con el botón de recargar (⟳), que queda bloqueado hasta que todo vuelve. No se actualizan solos.
+ * y sus pedidos. Así ir y volver rápido entre "Mis pedidos" y "Nuevo pedido" no repite peticiones.
+ *  - La operación y los pedidos se piden una vez al iniciar sesión (o al recargar la página). Después solo cambian con
+ *    el botón de recargar (⟳), que queda bloqueado hasta que todo vuelve, o cuando el cliente registra o cancela uno.
+ *  - Los pedidos llegan en una sola consulta; aquí se reparten en las tres listas y de ellos salen las métricas. Las
+ *    páginas de cada lista y los modales de elegir pedidos usan esto mismo, sin volver a pedir nada.
  *  - Solo esas cargas reales levantan la tarea "Cargando tus envíos" en el panel (navegar entre pantallas no).
  *  - Cada petición se comparte (single-flight): si ya hay una en curso, quien llama recibe esa misma.
  */
 const REINTENTO_CARGA_MS = 4000;       // mientras el server reconstruye la operación
-const PEDIDOS_FRESCOS_MS = 10000;      // al volver a la pantalla, la lista se reutiliza si es reciente
+const POR_PETICION = 200;              // lo máximo que el server devuelve de una vez
 
 const inicial = () => ({
   cuenta: null,             // usuario + demo: otra demo son otros pedidos aunque el usuario sea el mismo
   aeropuertos: null,
   condiciones: null,        // plazos, límites y precio vigentes (Parámetros)
   operacion: null,          // { solucion, estado, version, recibidaEn }
-  pedidos: null,            // pedidos en curso (los entregados se paginan aparte)
+  listas: null,             // { curso, entregados, noEntregados }
+  resumen: null,            // métricas de todos sus pedidos
   errorPedidos: null,       // por qué no llegó la lista (null = sin error)
   actualizando: false,      // petición de operación en curso
   recargando: false,        // carga visible (login, F5 o ⟳) en curso: el botón queda bloqueado
 });
-export const RECURSO_ENTREGADOS = "cliente-entregados";
 const TAREA = "envios";
 
 let estado = inicial();
 const oyentes = new Set();
 const enCurso = { aeropuertos: null, condiciones: null, operacion: null, pedidos: null };
-let pedidosEn = 0;
 let reintento = null;
 let cargaVisible = false;
 
@@ -42,14 +45,17 @@ function set(cambios) {
 }
 
 function unaVez(clave, fn) {
-  if (!enCurso[clave]) enCurso[clave] = fn().finally(() => { enCurso[clave] = null; });
+  if (!enCurso[clave]) {
+    const p = fn().finally(() => { if (enCurso[clave] === p) enCurso[clave] = null; });
+    enCurso[clave] = p;
+  }
   return enCurso[clave];
 }
 
 function reiniciar() {
+  Object.keys(enCurso).forEach((k) => { enCurso[k] = null; });
   clearTimeout(reintento);
   cargaVisible = false;
-  pedidosEn = 0;
   estado = inicial();
   oyentes.forEach((fn) => fn());
 }
@@ -68,14 +74,14 @@ function aplicar(r) {
 
 // La tarea del panel termina cuando la operación ya no está "CARGANDO" y los pedidos llegaron
 const RESULTADO = {
-  LISTA: { titulo: "Cargando tus envíos", detalle: "Tus pedidos ya están en el mapa.", estado: "ok" },
-  SIN_DATOS: { titulo: "Cargando tus envíos", detalle: "Aún no hay vuelos planificados: tus pedidos aparecerán en el mapa cuando se planifiquen.", estado: "ok" },
-  ERROR: { titulo: "No se pudieron cargar tus envíos", detalle: "Intenta de nuevo en unos minutos.", estado: "error" },
+  LISTA: { titulo: "Envíos cargados", detalle: "Tus pedidos ya están en el mapa.", estado: "ok" },
+  SIN_DATOS: { titulo: "Envíos cargados", detalle: "Aún no hay vuelos planificados para tus pedidos.", estado: "ok" },
+  ERROR: { titulo: "No se pudieron cargar tus envíos", detalle: "No se pudo conectar con el servidor.", estado: "error", reintentar: () => { recargarTodo()?.catch(() => {}); } },
 };
 function empezarCargaVisible() {
   cargaVisible = true;
   set({ recargando: true });
-  ponerTarea(TAREA, { titulo: "Cargando tus envíos", detalle: "Preparando el mapa y la lista de tus pedidos.", estado: "cargando" });
+  ponerTarea(TAREA, { titulo: "Cargando tus envíos", detalle: "Preparando el mapa y la lista de tus pedidos.", estado: "cargando", reintentar: null });
 }
 function terminarCargaVisible(error = null) {
   if (!cargaVisible) return;
@@ -86,7 +92,7 @@ function terminarCargaVisible(error = null) {
     return;
   }
   const op = estado.operacion;
-  if (!op || op.estado === "CARGANDO" || estado.pedidos === null || enCurso.pedidos) return;
+  if (!op || op.estado === "CARGANDO" || estado.listas === null || enCurso.pedidos) return;
   cargaVisible = false;
   set({ recargando: false });
   ponerTarea(TAREA, RESULTADO[op.estado] ?? RESULTADO.LISTA);
@@ -127,29 +133,53 @@ export function cargarOperacion({ forzar = false } = {}) {
   });
 }
 
-// Botón de recargar (⟳): operación + pedidos en curso + entregados. Bloqueado mientras recarga (devuelve null)
+// Botón de recargar (⟳): operación, listas y métricas. Bloqueado mientras recarga (devuelve null)
 export function recargarTodo() {
   if (estado.recargando) return null;
   empezarCargaVisible();
-  invalidarPaginado(RECURSO_ENTREGADOS);
   return cargarTodo();
 }
 
 function cargarTodo() {
-  return Promise.all([cargarOperacion({ forzar: true }), cargarPedidos({ forzar: true })])
+  return Promise.all([cargarOperacion({ forzar: true }), cargarPedidos()])
     .then(() => terminarCargaVisible())
     .catch((e) => { terminarCargaVisible(e); throw e; });
 }
 
-export function cargarPedidos({ forzar = false } = {}) {
-  if (!forzar && estado.pedidos && Date.now() - pedidosEn < PEDIDOS_FRESCOS_MS) return Promise.resolve(estado.pedidos);
+// Entregado: no quedó nada en vuelo ni por planificar. No entregado: cancelado o no atendido
+function listaDe(p, ahora) {
+  if (p.estado && p.estado !== "ACTIVO") return "noEntregados";
+  if (!p.fueAtendido) return "curso";
+  return parseServerDateTime(p.fechaHoraUltimaLlegada) > ahora ? "curso" : "entregados";
+}
+
+function repartir(pedidos) {
+  const ahora = Date.now();
+  const listas = { curso: [], entregados: [], noEntregados: [] };
+  pedidos.forEach((p) => listas[listaDe(p, ahora)].push(p));
+  const entregados = new Set(listas.entregados);
+  const resumen = metricasDe(pedidos.map((p) => ({
+    cantidad: p.cantidadSolicitada, registroMs: parseServerDateTime(p.fechaHoraGeneracion), plazoMs: parseServerDateTime(p.fechaHoraExpiracion),
+    entregaMs: entregados.has(p) ? parseServerDateTime(esEntregaDirecta(p) ? p.fechaHoraGeneracion : p.fechaHoraUltimaLlegada) : null,
+  })));
+  return { listas, resumen };
+}
+
+// Todos sus pedidos, sin filtrar por estado. Con más de 200 hacen falta varias páginas
+async function traerPedidos() {
+  const todos = new Map(); // por código: uno registrado entre dos páginas no debe repetir a otro
+  for (let pagina = 0; ; pagina += 1) {
+    const { pedidos, total } = await listarMisPedidos(pagina, POR_PETICION);
+    pedidos.forEach((p) => todos.set(p.codigo, p));
+    if (!pedidos.length || (pagina + 1) * POR_PETICION >= total) return [...todos.values()];
+  }
+}
+
+function cargarPedidos() {
   return unaVez("pedidos", async () => {
     set({ errorPedidos: null });
     try {
-      const { pedidos } = await listarMisPedidos(0, 50, "EN_CURSO");
-      pedidosEn = Date.now();
-      set({ pedidos });
-      return pedidos;
+      set(repartir(await traerPedidos()));
     } catch (e) {
       set({ errorPedidos: e.message || "Intenta de nuevo en unos minutos." });
       throw e;
@@ -169,9 +199,9 @@ export function iniciarDatosCliente(codUsuario, codigoDemo) {
   cargarTodo().catch(() => {});
 }
 
-// Tras registrar o cancelar un pedido: solo la lista en curso (sin tarea de carga)
+// Tras registrar o cancelar un pedido (sin tarea de carga)
 export function refrescarPedidosEnCurso() {
-  return cargarPedidos({ forzar: true });
+  return cargarPedidos();
 }
 
 const suscribirse = (fn) => { oyentes.add(fn); return () => oyentes.delete(fn); };

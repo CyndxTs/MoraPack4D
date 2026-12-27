@@ -224,6 +224,83 @@ public class ReportePdfService {
         doc.add(tabla);
     }
 
+    // ---------- Reportes del cliente (sus pedidos o su simulación) ----------
+    public void generarDeCliente(OutputStream salida, String titulo, String codCliente, Integer huso, List<FilaCliente> filas) throws IOException {
+        Resumen resumen = new Resumen(titulo, "Cliente " + codCliente, huso, null, null, null, null, 0, 0);
+        Document doc = new Document(PageSize.A4.rotate(), 32, 32, 36, 40);
+        try {
+            PdfWriter writer = PdfWriter.getInstance(doc, salida);
+            writer.setPageEvent(new PiePagina(resumen, this.zona(huso)));
+            doc.addTitle(titulo);
+            doc.addAuthor("MoraPack");
+            doc.open();
+            this.cabeceraDeCliente(doc, titulo, codCliente, huso);
+            this.metricasDeCliente(doc, FilaCliente.metricasDe(filas));
+            this.tablaDeCliente(doc, huso, filas);
+            doc.close();
+        } catch (DocumentException e) {
+            throw new IOException("No se pudo generar el PDF: " + e.getMessage(), e);
+        }
+    }
+
+    private void cabeceraDeCliente(Document doc, String titulo, String codCliente, Integer huso) throws DocumentException {
+        PdfPTable banda = new PdfPTable(1);
+        banda.setWidthPercentage(100);
+        PdfPCell c = new PdfPCell();
+        c.setBackgroundColor(MARINO);
+        c.setBorder(Rectangle.NO_BORDER);
+        c.setPadding(16);
+        c.addElement(new Paragraph("MORAPACK", fuente(9, Font.BOLD, AMBAR)));
+        c.addElement(new Paragraph(titulo, fuente(20, Font.BOLD, Color.WHITE)));
+        c.addElement(new Paragraph(String.format("Cliente %s · Generado: %s · Horas en %s", codCliente, this.fecha(LocalDateTime.now(), huso), this.zona(huso)), fuente(9, Font.NORMAL, new Color(167, 182, 218))));
+        banda.addCell(c);
+        doc.add(banda);
+    }
+
+    private void metricasDeCliente(Document doc, FilaCliente.Metricas m) throws DocumentException {
+        String[][] datos = {
+                {"Pedidos", String.format("%,d", m.pedidos())},
+                {"Productos", String.format("%,d", m.productos())},
+                {"Entregados a tiempo", String.format("%d de %d", m.aTiempo(), m.entregados())},
+                {"Entrega promedio", ReporteTxtCliente.duracion(m.horasPromedio())},
+                {"Plazo utilizado", ReporteTxtCliente.porcentaje(m.plazoUtilizado())},
+        };
+        PdfPTable tabla = new PdfPTable(datos.length);
+        tabla.setWidthPercentage(100);
+        tabla.setSpacingBefore(14);
+        for (String[] d : datos) {
+            PdfPCell c = new PdfPCell();
+            c.setBorderColor(LINEA);
+            c.setPadding(10);
+            c.addElement(new Paragraph(d[1], fuente(16, Font.BOLD, TINTA)));
+            c.addElement(new Paragraph(d[0], fuente(8, Font.NORMAL, TENUE)));
+            tabla.addCell(c);
+        }
+        doc.add(tabla);
+    }
+
+    private void tablaDeCliente(Document doc, Integer huso, List<FilaCliente> filas) throws DocumentException {
+        this.titulo(doc, "Pedidos", filas.size());
+        PdfPTable tabla = new PdfPTable(new float[]{1.4f, 1.3f, 0.6f, 1.05f, 1.05f, 1.05f, 1.05f, 1f, 3f});
+        tabla.setWidthPercentage(100);
+        this.encabezados(tabla, "Pedido", "Destino", "Cant.", "Registrado", "Plazo", "Salida", "Entrega", "Estado", "Ruta o motivo");
+        Font normal = fuente(8, Font.NORMAL, TINTA), negrita = fuente(8, Font.BOLD, TINTA);
+        for (int i = 0; i < filas.size(); i++) {
+            FilaCliente f = filas.get(i);
+            boolean par = i % 2 == 1;
+            tabla.addCell(celda(f.codigo(), negrita, par));
+            tabla.addCell(celda(String.format("%s %s", f.codDestino(), f.ciudadDestino()).trim(), normal, par));
+            tabla.addCell(celda(String.valueOf(f.cantidad()), normal, par));
+            tabla.addCell(celda(this.fecha(f.registrado(), huso), normal, par));
+            tabla.addCell(celda(this.fecha(f.plazo(), huso), normal, par));
+            tabla.addCell(celda(this.fecha(f.salida(), huso), normal, par));
+            tabla.addCell(celda(this.fecha(f.entrega(), huso), normal, par));
+            tabla.addCell(celda(f.estado(), fuente(8, Font.BOLD, f.motivo() != null ? ALERTA : f.entregado() ? OK : TINTA), par));
+            tabla.addCell(celda(f.motivo() != null ? f.motivo() : f.rutas().isEmpty() ? "-" : String.join("\n", f.rutas()), normal, par));
+        }
+        doc.add(tabla);
+    }
+
     // Pie de cada página: marca, transacción y número de página
     private static class PiePagina extends PdfPageEventHelper {
         private final Resumen resumen;

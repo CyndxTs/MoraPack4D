@@ -14,6 +14,13 @@
   }
   &__cabecera { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   &__codigo { font-weight: 700; font-size: 0.92rem; letter-spacing: 0.01em; font-variant-numeric: tabular-nums; }
+  &__casilla {
+    display: inline-grid; place-items: center; width: 18px; height: 18px; margin-right: 8px; vertical-align: -4px;
+    border: 1.5px solid #3A4E86; border-radius: 5px; color: #060B1A;
+    &.is-marcada { background: var(--cielo, #78C6FF); border-color: var(--cielo, #78C6FF); }
+  }
+  &__nota { margin-top: -6px; font-size: 0.78rem; color: var(--tinta-3, #7E8DB5); font-variant-numeric: tabular-nums; }
+  &.is-bloqueado { opacity: 0.5; .tarjeta-pedido__cuerpo { cursor: default; } }
   &__sub { margin-top: -6px; font-size: 0.8rem; color: var(--tinta-2, #A7B6DA); }
   &__dos {
     margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px;

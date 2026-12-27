@@ -78,6 +78,20 @@ public class PurgaService {
     private static final String BORRAR_LOTES_DE_PEDIDOS = "DELETE FROM `LOTE` WHERE `id_segmentacion` IN " + SEGMENTACIONES_DE_PEDIDOS;
     private static final String BORRAR_SEGMENTACIONES_DE_PEDIDOS = "DELETE FROM `SEGMENTACION` WHERE `id_pedido` IN (:ids)";
 
+    // Recorrido de los pedidos entregados, antes de borrar su detalle
+    private static final String GUARDAR_RECORRIDO_DE_PEDIDOS = """
+            INSERT INTO `PEDIDO_TRAMO` (`cod_lote`, `cantidad`, `cod_vuelo`, `capacidad_vuelo`, `cod_origen`, `cod_destino`, `fh_salida`, `fh_llegada`, `id_pedido`)
+            SELECT l.`codigo`, l.`tamanio`, v.`codigo`, v.`capacidad`, o.`codigo`, d.`codigo`, v.`fh_salida`, v.`fh_llegada`, s.`id_pedido`
+            FROM `SEGMENTACION` s
+              INNER JOIN `LOTE` l ON l.`id_segmentacion` = s.`id`
+              INNER JOIN `RUTA_POR_VUELO` rv ON rv.`id_ruta` = l.`id_ruta`
+              INNER JOIN `VUELO` v ON v.`id` = rv.`id_vuelo`
+              INNER JOIN `PLAN` p ON p.`id` = v.`id_plan`
+              INNER JOIN `AEROPUERTO` o ON o.`id` = p.`id_aeropuerto_origen`
+              INNER JOIN `AEROPUERTO` d ON d.`id` = p.`id_aeropuerto_destino`
+            WHERE s.`fh_sustitucion` IS NULL AND s.`id_pedido` IN (:ids)
+            """;
+
     // Rutas que ningún lote usa y vuelos que ninguna ruta usa (sin carga, o ya terminados)
     private void borrarRutasYVuelosSinUso(Predicate<Runnable> ejecutar, Map<String, Integer> eliminados, Timestamp corte) {
         eliminados.merge("rutas", this.porLotes(ejecutar,
@@ -104,7 +118,7 @@ public class PurgaService {
             eliminados.put("planes de pedidos cancelados", this.porLotes(ejecutar,
                     "SELECT DISTINCT p.`id` FROM `PEDIDO` p INNER JOIN `SEGMENTACION` s ON s.`id_pedido` = p.`id` WHERE p.`tipo_escenario` = 'OPERACION' AND p.`estado` <> 'ACTIVO'", nada,
                     BORRAR_REGISTROS_DE_PEDIDOS, BORRAR_LOTES_DE_PEDIDOS, BORRAR_SEGMENTACIONES_DE_PEDIDOS));
-            // 3. Detalle de pedidos entregados hace más del tiempo de conservación: se copian su salida y su llegada
+            // 3. Detalle de pedidos entregados hace más del tiempo de conservación: se copian su salida, su llegada y su recorrido
             eliminados.put("detalles de pedidos entregados", this.porLotes(ejecutar, """
                     SELECT p.`id` FROM `PEDIDO` p
                       INNER JOIN `SEGMENTACION` s ON s.`id_pedido` = p.`id`
@@ -118,7 +132,7 @@ public class PurgaService {
                       p.`fh_salida` = COALESCE((SELECT MIN(r.`fh_salida`) FROM `SEGMENTACION` s INNER JOIN `LOTE` l ON l.`id_segmentacion` = s.`id` INNER JOIN `RUTA` r ON r.`id` = l.`id_ruta` WHERE s.`id_pedido` = p.`id` AND s.`fh_sustitucion` IS NULL), p.`fh_generacion`),
                       p.`fh_llegada` = COALESCE((SELECT MAX(r.`fh_llegada`) FROM `SEGMENTACION` s INNER JOIN `LOTE` l ON l.`id_segmentacion` = s.`id` INNER JOIN `RUTA` r ON r.`id` = l.`id_ruta` WHERE s.`id_pedido` = p.`id` AND s.`fh_sustitucion` IS NULL), p.`fh_generacion`)
                     WHERE p.`id` IN (:ids)
-                    """, BORRAR_REGISTROS_DE_PEDIDOS, BORRAR_LOTES_DE_PEDIDOS, BORRAR_SEGMENTACIONES_DE_PEDIDOS));
+                    """, GUARDAR_RECORRIDO_DE_PEDIDOS, BORRAR_REGISTROS_DE_PEDIDOS, BORRAR_LOTES_DE_PEDIDOS, BORRAR_SEGMENTACIONES_DE_PEDIDOS));
             // 4. Lotes reemplazados por una replanificación que ya no tienen registros, y sus segmentaciones
             eliminados.put("lotes", this.porLotes(ejecutar,
                     "SELECT l.`id` FROM `LOTE` l WHERE l.`estado` = 'REPLANIFICADO' AND NOT EXISTS (SELECT 1 FROM `REGISTRO` r WHERE r.`id_lote` = l.`id`)", nada, "DELETE FROM `LOTE` WHERE `id` IN (:ids)"));
@@ -166,7 +180,7 @@ public class PurgaService {
         Predicate<Runnable> directo = lote -> { lote.run(); return true; };
         Object[] args = new Object[]{espacio};
         int total = this.porLotes(directo, "SELECT p.`id` FROM `PEDIDO` p WHERE p.`espacio` = ?", args,
-                BORRAR_REGISTROS_DE_PEDIDOS, BORRAR_LOTES_DE_PEDIDOS, BORRAR_SEGMENTACIONES_DE_PEDIDOS, "DELETE FROM `PEDIDO` WHERE `id` IN (:ids)");
+                BORRAR_REGISTROS_DE_PEDIDOS, BORRAR_LOTES_DE_PEDIDOS, BORRAR_SEGMENTACIONES_DE_PEDIDOS, "DELETE FROM `PEDIDO_TRAMO` WHERE `id_pedido` IN (:ids)", "DELETE FROM `PEDIDO` WHERE `id` IN (:ids)");
         for (String tabla : List.of("EVENTO_VUELO", "EVENTO_AEROPUERTO", "RESUMEN_PLAN")) {
             total += this.porLotes(directo, "SELECT t.`id` FROM `" + tabla + "` t WHERE t.`espacio` = ?", args, "DELETE FROM `" + tabla + "` WHERE `id` IN (:ids)");
         }

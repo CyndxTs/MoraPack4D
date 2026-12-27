@@ -1,15 +1,16 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { lanzarImportacionDeArchivo, seguirImportacion } from "../api/importacion";
-import { listarTareas, obtenerEstadoSimulacion, detenerSimulacion, eliminarReporte, olvidarSimulacion } from "../api/escenarios";
-import { consultarSalud } from "../api/salud";
+import { iniciarSimulacion, listarTareas, obtenerEstadoSimulacion, detenerSimulacion, eliminarReporte, olvidarSimulacion } from "../api/escenarios";
+import { comprobarServidor, programarComprobaciones, useServidor } from "../servidor/estado";
 import { invalidarPaginado } from "../paginacion/usePaginado";
 import { invalidarCatalogo } from "../paginacion/useCatalogo";
 import { escuchar } from "../auth/eventos";
 import { useAuth } from "../auth/AuthContext";
 import { ROLES } from "../auth/session";
 import { normalizarEstado, suscribir, alCambiarConexion, alPerderConexion, reconectar } from "../realtime/stompClient";
-import { conReintentos } from "./bus";
+import { conReintentos, textoDeError } from "./bus";
 import { listarProcesos } from "../api/catalogos";
+import { toServerDateTime } from "../utils/fechas";
 import {
   actualizarMetaGuardada, ahoraSimulado, anotarUltimoVuelo, borrarSimulacion, borrarTodasLasSimulaciones, estadoDeSimulacion, guardarMeta, leerMeta,
   listarSimulaciones, metaDesdeServer,
@@ -20,10 +21,10 @@ import {
  * Muestra lo que corre en segundo plano para el usuario:
  *  - Importaciones de archivos (hasta 3 a la vez por usuario).
  *  - Simulaciones (hasta 3 abiertas por usuario): avance según el tiempo simulado; no se quitan solas.
- *  - Tareas del sistema: salud del server/BD al entrar, cargar/actualizar la operación, preparar la simulación...
+ *  - Tareas del sistema: conexión con el servidor (servidor/estado.js), cargar/actualizar la operación, reportes...
  * Reglas (PanelTareas): una tarea exitosa se va sola a los 3 s con el panel maximizado; minimizado, cuando todo termina
- * empieza una cuenta de 3 s y se van solo las exitosas. Las tareas con error se quedan hasta cancelarlas (X) o
- * reintentarlas. Las simulaciones nunca se van solas (X al terminar o cerrar su Dashboard).
+ * empieza una cuenta de 3 s y se van solo las exitosas. Las tareas con error se quedan hasta quitarlas (X) o
+ * reintentarlas. Las simulaciones nunca se van solas (X al terminar o cerrar su Dashboard). Nada que esté corriendo tiene X.
  * Cada llamada al server: timeout de 30 s y 3 intentos (bus.js). Las tareas asíncronas dejan de contar timeout y
  * reintentos con el 200 inicial: desde ahí manda el estado del WebSocket (stompClient.js).
  * Las tareas son del usuario: al cerrar sesión siguen en el server y vuelven al iniciar sesión (/task-list).
@@ -31,19 +32,25 @@ import {
 const TareasContext = createContext(null);
 
 const STORAGE_IMPORTACIONES = "morapack.importaciones";
-const STORAGE_VERIFICAR_SALUD = "morapack.verificarSalud";
 // Topes por cuenta hasta que /task-list traiga los de Parámetros (en una demo son 1). El server los valida igual.
 export const MAX_IMPORTACIONES = 3;
 export const MAX_SIMULACIONES = 3;
 export const ETIQUETA_TIPO = { PEDIDOS: "Pedidos", PLANES: "Planes de vuelo", EVENTOS: "Eventos", AEROPUERTOS: "Aeropuertos" };
 // Tablas que cambian al completarse cada tipo de proceso
 const RECURSOS_DE_PROCESO = { PLAN: ["planes"], PAIS: ["paises", "aeropuertos"], USUARIO: ["usuarios"], EVENTO_AEROPUERTO: ["eventos-aeropuerto", "aeropuertos", "paises"] };
+// En curso, al terminar y qué se hizo (el server manda de qué se trata y qué está esperando)
+const PROCESOS = {
+  PLAN: ["Desactivando plan", "Plan desactivado", "desactivó"],
+  PAIS: ["Desactivando país", "País desactivado", "desactivó"],
+  USUARIO: ["Deshabilitando usuario", "Usuario deshabilitado", "deshabilitó"],
+  EVENTO_AEROPUERTO: ["Aplicando evento de aeropuerto", "Evento de aeropuerto aplicado", "aplicó"],
+};
 // Simulaciones de este navegador que el server ya no tiene: se reinició y se canceló lo que corría
 function cancelarPerdidas(codUsuario, enServer = new Set()) {
   listarSimulaciones().filter((s) => (!s.codUsuario || s.codUsuario === codUsuario) && !s.terminada && !enServer.has(s.id)).forEach((s) => {
     obtenerEstadoSimulacion(s.id).then((e) => {
       const meta = leerMeta(s.id);
-      if (e?.existe === false && meta && !meta.terminada) actualizarMetaGuardada(s.id, { terminada: "REINICIO", congeladoEn: ahoraSimulado(meta), mensajeColapso: "El servidor se reinició y la simulación se canceló. Sus pedidos siguen guardados: puedes volver a iniciarla." });
+      if (e?.existe === false && meta && !meta.terminada) actualizarMetaGuardada(s.id, { terminada: "REINICIO", congeladoEn: ahoraSimulado(meta), mensajeColapso: "El servidor se reinició durante la simulación." });
     }).catch(() => {});
   });
 }
@@ -59,7 +66,7 @@ const leerGuardadas = () => {
 };
 const guardarImportaciones = (lista) => {
   try {
-    const vivas = lista.filter((t) => t.estado === "cargando").map(({ id, nombre, tipo, inicio, general }) => ({ id, nombre, tipo, inicio, general }));
+    const vivas = lista.filter((t) => t.estado === "cargando" && !String(t.id).startsWith("local:")).map(({ id, nombre, tipo, inicio, general }) => ({ id, nombre, tipo, inicio, general }));
     sessionStorage.setItem(STORAGE_IMPORTACIONES, JSON.stringify(vivas));
   } catch { /* sin almacenamiento: solo se pierde el seguimiento tras un F5 */ }
 };
@@ -136,31 +143,48 @@ export function TareasProvider({ children }) {
       .finally(() => seguidas.current.delete(tarea.id));
   }, [actualizarImportacion]);
 
-  // "Reintentar" de una importación cuyo seguimiento se cortó: reconecta el WebSocket y vuelve a seguirla
+  const subirRef = useRef(null);
+  // "Reintentar": si se cortó el seguimiento, reconecta y la vuelve a seguir. Si falló, sube el archivo otra vez
+  // (tras un F5 el archivo ya no está en memoria: solo se vuelve a preguntar por ella)
   const reintentarImportacion = useCallback(async (tarea) => {
-    actualizarImportacion(tarea.id, (t) => ({ ...t, estado: "cargando", proceso: "Reconectando...", mensaje: null, reintentable: false, finEn: null }));
+    if (tarea.envio && !tarea.reintentable) { subirRef.current(tarea.id, tarea.envio); return; }
+    actualizarImportacion(tarea.id, (t) => ({ ...t, estado: "cargando", mensaje: null, reintentable: false, finEn: null }));
     await reconectar();
     seguir(tarea);
   }, [actualizarImportacion, seguir]);
 
   // Retomar las que seguían en curso antes de un F5
   useEffect(() => {
-    const previas = leerGuardadas().map((t) => nuevaImportacion({ ...t, proceso: "Reconectando..." }));
+    const previas = leerGuardadas().map((t) => nuevaImportacion(t));
     if (previas.length) { setImportaciones(previas); previas.forEach(seguir); }
   }, [seguir]);
 
-  const iniciar = useCallback(async ({ archivo, request, tipo }) => {
-    const enCurso = importaciones.filter((t) => t.estado === "cargando").length;
-    if (enCurso >= limites.importaciones) {
-      throw new Error(`Ya tienes ${limites.importaciones} ${limites.importaciones === 1 ? "importación" : "importaciones"} en curso. Espera a que termine para subir otro archivo.`);
+  // La subida es una llamada al server: 30 s por intento y 3 intentos. Con el 200 el seguimiento pasa al WebSocket.
+  // El ítem existe desde antes, con un id propio que se cambia por el del server.
+  const enCursoRef = useRef([]);
+  enCursoRef.current = importaciones.filter((t) => t.estado === "cargando");
+  const subir = useCallback(async (idLocal, envio) => {
+    const { archivo, request, tipo } = envio;
+    const limpia = { ...nuevaImportacion({ id: idLocal, nombre: archivo.name, tipo }), envio };
+    actualizarImportacion(idLocal, () => limpia);
+    try {
+      if (enCursoRef.current.filter((t) => t.id !== idLocal).length >= limites.importaciones) throw new Error("Se alcanzó el límite de importaciones en curso.");
+      const id = await conReintentos(() => lanzarImportacionDeArchivo(archivo, request));
+      const tarea = { ...limpia, id };
+      actualizarImportacion(idLocal, () => tarea);
+      seguir(tarea);
+    } catch (e) {
+      actualizarImportacion(idLocal, (t) => ({ ...t, estado: "error", mensaje: textoDeError(e), finEn: Date.now() }));
     }
-    // La subida es una llamada al server: 30 s por intento y 3 intentos. Con el 200 el seguimiento pasa al WebSocket.
-    const id = await conReintentos(() => lanzarImportacionDeArchivo(archivo, request));
-    const tarea = nuevaImportacion({ id, nombre: archivo.name, tipo });
-    setImportaciones((prev) => { const sig = [...prev, tarea]; guardarImportaciones(sig); return sig; });
-    seguir(tarea);
-    return id;
-  }, [importaciones, seguir, limites.importaciones]);
+  }, [actualizarImportacion, seguir, limites.importaciones]);
+  subirRef.current = subir;
+
+  const iniciar = useCallback(async ({ archivo, request, tipo }) => {
+    const id = `local:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+    const envio = { archivo, request, tipo };
+    setImportaciones((prev) => [...prev, { ...nuevaImportacion({ id, nombre: archivo.name, tipo }), envio }]);
+    await subir(id, envio);
+  }, [subir]);
 
   const alTerminar = useCallback((fn) => {
     oyentes.current.add(fn);
@@ -168,7 +192,7 @@ export function TareasProvider({ children }) {
   }, []);
 
   // ---------------- Tareas del sistema (salud, operación, entorno...) ----------------
-  // { id, titulo, detalle, estado: cargando | ok | error | aviso, orden }
+  // { id, titulo, detalle, estado: cargando | ok | error | aviso, orden, reintentar, ver }
   const [sistema, setSistema] = useState({});
 
   const quitarTarea = useCallback((id) => {
@@ -196,66 +220,43 @@ export function TareasProvider({ children }) {
     return () => { a(); b(); };
   }, [ponerTarea, quitarTarea]);
 
-  // WebSocket sin poder reconectar: aviso global con "Reintentar" (afecta a simulaciones, importaciones y reportes)
-  useEffect(() => alPerderConexion((estado) => {
-    if (estado === "perdida") {
-      ponerTarea("ws", { titulo: "Se perdió la conexión en tiempo real", detalle: "No se pudo reconectar con el servidor. Las tareas siguen en el server; reintenta para volver a recibir su avance.", estado: "error", reintentar: () => reconectar() });
-    } else if (estado === "reintentando") {
-      ponerTarea("ws", { titulo: "Reconectando…", detalle: "Restableciendo la conexión en tiempo real.", estado: "cargando", reintentar: null });
-    } else {
-      ponerTarea("ws", { titulo: "Conexión restablecida", detalle: "Vuelves a recibir el avance en tiempo real.", estado: "ok", reintentar: null });
+  // WebSocket sin poder reconectar. Primero se comprueba el servidor: si está caído solo se muestra ese aviso; si responde,
+  // lo que falta es la conexión en tiempo real. Al volver el servidor se reconecta sola.
+  const { fase: faseServidor } = useServidor();
+  const [conexion, setConexion] = useState(null); // null | "perdida" | "comprobada"
+  useEffect(() => alPerderConexion((e) => {
+    if (e === "perdida") {
+      setConexion("perdida");
+      comprobarServidor().then(() => setConexion((c) => (c === "perdida" ? "comprobada" : c)));
+      return;
     }
+    setConexion(null);
+    if (e === "reintentando") ponerTarea("ws", { titulo: "Comprobando conexión con el servidor", detalle: "Se está comprobando si el servidor está disponible.", estado: "cargando", reintentar: null });
+    else ponerTarea("ws", { titulo: "Conexión con el servidor establecida", detalle: "El servidor está encendido y disponible.", estado: "ok", reintentar: null });
   }), [ponerTarea]);
+  const faseAnterior = useRef(faseServidor);
+  useEffect(() => {
+    const volvio = faseAnterior.current === "caido" && faseServidor === "listo";
+    faseAnterior.current = faseServidor;
+    if (faseServidor === "caido") { quitarTarea("ws"); return; }
+    if (!conexion) return;
+    if (volvio) reconectar();
+    else if (conexion === "comprobada") ponerTarea("ws", { titulo: "Conexión perdida", detalle: "Se perdió la conexión con el servidor.", estado: "error", reintentar: () => reconectar() });
+  }, [conexion, faseServidor, ponerTarea, quitarTarea]);
 
   // Avisos de la app (antes snackbars): una tarea ya terminada. El mismo aviso repetido no se apila.
-  useEffect(() => escuchar("aviso", ({ type, message }) => {
-    const estado = type === "danger" ? "error" : type === "warning" ? "aviso" : "ok";
-    ponerTarea(`aviso:${type}:${message}`, { titulo: message, estado, aviso: true });
+  useEffect(() => escuchar("aviso", ({ type, titulo, detalle }) => {
+    ponerTarea(`aviso:${titulo}:${detalle}`, { titulo, detalle, estado: type === "warning" ? "aviso" : "ok" });
   }), [ponerTarea]);
 
-  // ---------------- Salud del server y de la BD (al entrar, para todos) ----------------
-  useEffect(() => {
-    let vivo = true;
-    let mostrar = true;
-    try { mostrar = localStorage.getItem(STORAGE_VERIFICAR_SALUD) !== "0"; } catch { /* nada */ }
-    const AVISO = "No se podrán realizar conexiones mientras se analiza el estado del servidor.";
-    if (mostrar) ponerTarea("salud", { titulo: "Comprobando el servidor…", detalle: AVISO, estado: "cargando", orden: 0 });
-    // Render tarda en despertar: si no responde rápido se avisa que puede demorar
-    const lento = setTimeout(() => {
-      if (vivo && mostrar) ponerTarea("salud", { titulo: "Iniciando el servidor y la base de datos…", detalle: AVISO });
-    }, 5000);
-    consultarSalud().then(({ ok, verificarSalud }) => {
-      clearTimeout(lento);
-      if (!vivo) return;
-      if (verificarSalud !== undefined) {
-        try { localStorage.setItem(STORAGE_VERIFICAR_SALUD, verificarSalud ? "1" : "0"); } catch { /* nada */ }
-      }
-      if (!mostrar) return;
-      if (ok) ponerTarea("salud", { titulo: "Servidor listo", detalle: "La base de datos está activa.", estado: "ok" });
-      else ponerTarea("salud", { titulo: "El servidor está desactivado", detalle: "El servidor no respondió a tiempo: está desactivado o reiniciándose. Intenta de nuevo en unos minutos.", estado: "error" });
-    });
-    return () => { vivo = false; clearTimeout(lento); };
-  }, [ponerTarea]);
-
-  // ---------------- Operación: "Actualizando operación..." para todos los trabajadores ----------------
-  useEffect(() => {
-    if (!esTrabajador) return undefined;
-    return suscribir("/topic/operation-status", (status) => {
-      const { estadoEjecucion, estadoFinalizacion } = normalizarEstado(status);
-      if (estadoEjecucion === "INICIADO" || estadoEjecucion === "POR_INICIAR") {
-        ponerTarea("operacion-replan", { titulo: "Actualizando operación…", detalle: "Se está replanificando la operación. Se actualizará sola para todos.", estado: "cargando" });
-      } else if (estadoEjecucion === "DETENIDO") {
-        if (estadoFinalizacion === "ERRONEO") ponerTarea("operacion-replan", { titulo: "No se pudo actualizar la operación", detalle: "Error en el server al replanificar.", estado: "error" });
-        else if (estadoFinalizacion === "COLAPSO") ponerTarea("operacion-replan", { titulo: "Operación actualizada", detalle: "Hay pedidos sin atender (ver panel de pedidos).", estado: "aviso" });
-        else ponerTarea("operacion-replan", { titulo: "Operación actualizada", detalle: "La operación ya tiene el nuevo plan.", estado: "ok" });
-      }
-    });
-  }, [esTrabajador, ponerTarea]);
+  // ---------------- Salud del server y de la BD ----------------
+  // Al cargar la página, para todos; con sesión, además cada 5 min mientras la pestaña se vea
+  useEffect(() => { comprobarServidor(); }, []);
+  useEffect(() => (codUsuario ? programarComprobaciones() : undefined), [codUsuario]);
 
   // ---------------- Bajas y eventos que el server todavía está completando ----------------
   const [procesos, setProcesos] = useState([]);
   const procesosRef = useRef(new Map());
-  const ocultos = useRef(new Set());
   useEffect(() => {
     if (!puedeImportar) return undefined;
     let vivo = true;
@@ -272,13 +273,13 @@ export function TareasProvider({ children }) {
         procesosRef.current.forEach((p, clave) => {
           if (ahoraVan.has(clave)) return;
           (RECURSOS_DE_PROCESO[p.tipo] ?? []).forEach((r) => { invalidarPaginado(r); invalidarCatalogo(r); });
-          if (!ocultos.current.delete(clave)) ponerTarea(`proceso:${clave}`, { titulo: p.titulo, detalle: "El proceso terminó.", estado: "ok", cancelar: null });
+          ponerTarea(`proceso:${clave}`, { titulo: PROCESOS[p.tipo]?.[1] ?? p.titulo, detalle: `${p.titulo} se ${PROCESOS[p.tipo]?.[2] ?? "completó"} correctamente.`, estado: "ok" });
         });
         procesosRef.current = ahoraVan;
         setProcesos(lista);
-        lista.filter((p) => !ocultos.current.has(p.clave)).forEach((p) => ponerTarea(`proceso:${p.clave}`, {
-          titulo: p.titulo, subtitulo: p.detalle, detalle: "Se completa solo en el servidor. Puedes seguir trabajando o cerrar sesión.", estado: "cargando", textoCancelar: "Ocultar del panel (el proceso sigue)",
-          cancelar: () => { ocultos.current.add(p.clave); quitarTarea(`proceso:${p.clave}`); },
+        lista.forEach((p) => ponerTarea(`proceso:${p.clave}`, {
+          titulo: PROCESOS[p.tipo]?.[0] ?? p.titulo, estado: "cargando",
+          detalle: `${p.titulo} ${(p.detalle ?? "terminará en un momento.").replace(/^./, (c) => c.toLowerCase())}`,
         }));
       }
       timer = setTimeout(consultar, procesosRef.current.size ? 15000 : 90000);
@@ -292,7 +293,7 @@ export function TareasProvider({ children }) {
         quitarTarea(`proceso:${clave}`);
       }),
     ];
-    return () => { vivo = false; clearTimeout(timer); quitar.forEach((q) => q()); procesosRef.current = new Map(); ocultos.current.clear(); setProcesos([]); };
+    return () => { vivo = false; clearTimeout(timer); quitar.forEach((q) => q()); procesosRef.current = new Map(); setProcesos([]); };
   }, [codUsuario, puedeImportar, ponerTarea, quitarTarea]);
 
   // ---------------- Simulaciones (meta en localStorage; el server es quien las recuerda por usuario) ----------------
@@ -377,7 +378,7 @@ export function TareasProvider({ children }) {
       setLimites({ importaciones: r?.maxImportaciones ?? MAX_IMPORTACIONES, simulaciones: r?.maxSimulaciones ?? MAX_SIMULACIONES });
       (r?.tareas ?? []).forEach((t) => {
         if (t.tipo === "IMPORTACION") {
-          const tarea = nuevaImportacion({ id: t.id, nombre: t.nombre ?? "Archivo", tipo: t.subtipo, inicio: t.inicioMs, proceso: "Reconectando..." });
+          const tarea = nuevaImportacion({ id: t.id, nombre: t.nombre ?? "Archivo", tipo: t.subtipo, inicio: t.inicioMs });
           setImportaciones((prev) => {
             if (prev.some((p) => p.id === t.id)) return prev;
             const sig = [...prev, tarea];
@@ -436,16 +437,28 @@ export function TareasProvider({ children }) {
     setSistema((prev) => Object.fromEntries(Object.entries(prev).filter(([, t]) => queda(t))));
   }, []);
 
-  // Quitar = cancelar: una tarea de sistema con 'cancelar' (conTarea) deja de esperar su resultado
+  // Solo se quitan a mano las que terminaron con error: las que corren no se cancelan desde el panel
   const quitar = useCallback((t) => {
     if (t.clase === "importacion") quitarImportacion(t.id);
-    else if (t.clase === "sistema") { if (t.cancelar) t.cancelar(); else quitarTarea(t.id); }
+    else if (t.clase === "sistema") quitarTarea(t.id);
   }, [quitarImportacion, quitarTarea]);
 
   const reintentar = useCallback((t) => {
     if (t.clase === "importacion") reintentarImportacion(t);
     else if (t.clase === "sistema") t.reintentar?.();
   }, [reintentarImportacion]);
+
+  // "Reintentar" de una simulación con error: otra igual en su lugar. Devuelve su id (null si no se sabe cómo era)
+  const repetirSimulacion = useCallback(async (id) => {
+    const meta = leerMeta(id);
+    if (!meta?.parametros) return null;
+    const { inicioMs, finMs, multiplicador, salto, parametros } = meta;
+    const nuevo = await iniciarSimulacion({
+      fechaHoraInicio: toServerDateTime(inicioMs), fechaHoraFin: toServerDateTime(finMs), parametros, multiplicadorTemporal: multiplicador, saltoDeAlgoritmo: salto,
+    });
+    guardarMeta(nuevo, { inicioMs, finMs, multiplicador, salto, parametros, realInicioMs: null, creadaEn: Date.now(), codUsuario });
+    return nuevo;
+  }, [codUsuario]);
 
   // Una simulación termina para el usuario al descartarla (X del panel) o al cerrar su Dashboard de Estado final
   const descartarSimulacion = useCallback((id) => {
@@ -487,14 +500,14 @@ export function TareasProvider({ children }) {
     // sistema
     ponerTarea, quitarTarea,
     // panel
-    tareas, quitar, reintentar, vaciarTerminadas, descartarSimulacion, procesos,
+    tareas, quitar, reintentar, vaciarTerminadas, descartarSimulacion, repetirSimulacion, procesos,
     cupoImportaciones: Math.max(0, limites.importaciones - importaciones.filter((t) => t.estado === "cargando").length),
     maxImportaciones: limites.importaciones,
     maxSimulaciones: limites.simulaciones,
     simulacionesAbiertas: misSimulaciones.length,
     // salida
     pedirSalida, salida, tareasActivas, resolverSalida,
-  }), [iniciar, alTerminar, ponerTarea, quitarTarea, tareas, quitar, reintentar, vaciarTerminadas, descartarSimulacion, procesos, importaciones, misSimulaciones.length, pedirSalida, salida, tareasActivas, resolverSalida, limites]);
+  }), [iniciar, alTerminar, ponerTarea, quitarTarea, tareas, quitar, reintentar, vaciarTerminadas, descartarSimulacion, repetirSimulacion, procesos, importaciones, misSimulaciones.length, pedirSalida, salida, tareasActivas, resolverSalida, limites]);
 
   return <TareasContext.Provider value={value}>{children}</TareasContext.Provider>;
 }
@@ -503,15 +516,4 @@ export function useTareas() {
   const ctx = useContext(TareasContext);
   if (!ctx) throw new Error("useTareas debe usarse dentro de <TareasProvider>");
   return ctx;
-}
-
-// Registra una tarea del sistema mientras 'activa' sea verdadero (p. ej. "Preparando entorno de simulación")
-export function useTareaMientras(id, activa, datos) {
-  const { ponerTarea, quitarTarea } = useTareas();
-  const { titulo, detalle } = datos;
-  useEffect(() => {
-    if (activa) ponerTarea(id, { titulo, detalle, estado: "cargando" });
-    else quitarTarea(id);
-  }, [id, activa, titulo, detalle, ponerTarea, quitarTarea]);
-  useEffect(() => () => quitarTarea(id), [id, quitarTarea]);
 }

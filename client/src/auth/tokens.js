@@ -2,6 +2,7 @@ import axios from "axios";
 import { API_BASE } from "../config";
 import { borrarSesion, guardarSesion, leerSesion } from "./session";
 import { emitir } from "./eventos";
+import { recordarVerificacion } from "../servidor/estado";
 
 // Renovación del token de acceso (10 min) con el token de refresco. Una sola renovación a la vez por pestaña.
 // Usa axios "puro" (sin los interceptores de la app) para no entrar en bucle.
@@ -17,6 +18,7 @@ export function refrescar() {
     try {
       const { data } = await axios.post(`${API_BASE}/auth/refrescar`, { tokenRefresco: s.tokenRefresco });
       if (!data?.tokenAcceso) throw new Error("Respuesta de renovación inválida");
+      recordarVerificacion(data.verificarSalud);
       const actual = leerSesion();
       // Mientras tanto otra pestaña pudo cerrar sesión o entrar con otra cuenta
       if (!actual || actual.tokenRefresco !== s.tokenRefresco) return actual?.tokenAcceso ?? null;

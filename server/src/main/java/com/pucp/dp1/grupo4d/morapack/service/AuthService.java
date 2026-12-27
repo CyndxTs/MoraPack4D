@@ -89,6 +89,8 @@ public class AuthService {
         response.setExpiraAcceso(expiraAcceso);
         response.setExpiraSesion(expiraSesion);
         if (Espacio.esDemo(sesion.getEspacio())) response.setCodigoDemo(sesion.getEspacio());
+        ParametrosEntity parametros = parametrosService.vigentes();
+        response.setVerificarSalud(parametros == null || !Boolean.FALSE.equals(parametros.getVerificarSalud()));
         return response;
     }
 
@@ -287,7 +289,7 @@ public class AuthService {
         if (G4DUtility.Convertor.toAdmissible(request.getPais()) == null) throw new G4DException("Selecciona tu país.");
         usuario.setPais(paisService.obtenerParaUsuario(request.getPais()));
         usuarioService.save(usuario);
-        return new AuthenticationResponse(true, "Datos actualizados!", usuarioMapper.toDTO(usuario));
+        return new AuthenticationResponse(true, "Tus datos se actualizaron correctamente.", usuarioMapper.toDTO(usuario));
     }
 
     // Con contraseña: exige la actual. Sin contraseña (cuenta de Google): la define sin pedir la actual.
@@ -306,7 +308,7 @@ public class AuthService {
         usuario.setContrasenia(G4DSecurity.hashear(request.getContrasenia()));
         usuarioService.save(usuario);
         sesionService.revocarTodas(usuario, principal.idSesion());
-        return new AuthenticationResponse(true, teniaContrasenia ? "Contraseña actualizada!" : "Contraseña creada! Ya puedes ingresar también con tu correo.", usuarioMapper.toDTO(usuario));
+        return new AuthenticationResponse(true, teniaContrasenia ? "Tu contraseña se actualizó correctamente." : "Tu contraseña se creó correctamente.", usuarioMapper.toDTO(usuario));
     }
 
     // ---------- Eliminar mi cuenta (solo CLIENTE): 7 días para reactivarla y luego se elimina en lote ----------

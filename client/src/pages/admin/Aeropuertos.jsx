@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { BotonServidor } from "../../servidor/Servidor";
 import { useImportaciones } from "../../importaciones/ImportacionesContext";
 import { useTareas } from "../../tareas/TareasContext";
 import {
@@ -24,7 +25,6 @@ export const MIN_CAPACIDAD = 100;
 export const MAX_CAPACIDAD = 999;
 
 export default function Aeropuertos() {
-  const notify = useNotify();
   const { iniciar } = useImportaciones();
   const [borrador, setBorrador] = useState(VACIOS);
   const [panel, setPanel] = useState(false);
@@ -39,7 +39,6 @@ export default function Aeropuertos() {
     etiqueta: "aeropuertos",
     filtrosIniciales: VACIOS,
     cargar: buscarAeropuertosPagina,
-    onError: (e) => notify("danger", e.message),
   });
   const aplicar = (f = borrador) => { tabla.setFiltros(f); setBorrador(f); setPanel(false); };
   const [continentes, setContinentes] = useState([]);
@@ -74,12 +73,12 @@ export default function Aeropuertos() {
         const boton = (tipo, texto, peligro) => {
           const suyo = pendiente === tipo;
           return (
-            <button type="button" className={`accion-tabla accion-tabla--fija${suyo ? " accion-tabla--en-cambio" : peligro ? " accion-tabla--peligro" : ""}`} disabled={!!pendiente}
+            <BotonServidor type="button" className={`accion-tabla accion-tabla--fija${suyo ? " accion-tabla--en-cambio" : peligro ? " accion-tabla--peligro" : ""}`} disabled={!!pendiente}
               title={suyo ? `${TIPOS_AEROPUERTO[tipo]?.texto} ${programado ? "programado" : "en proceso"}. Puedes deshacerlo en Eventos.` : undefined}
-              onClick={() => setModal({ evento: { tipo, aeropuerto: a } })}>{suyo ? (programado ? "Programado" : "En cambio") : texto}</button>
+              onClick={() => setModal({ evento: { tipo, aeropuerto: a } })}>{suyo ? (programado ? "Programado" : "En cambio") : texto}</BotonServidor>
           );
         };
-        if (a.abierto === false) return <>{boton("REAPERTURA", "Reabrir")}<button type="button" className="accion-tabla accion-tabla--fija accion-tabla--peligro" disabled={!!pendiente} onClick={() => setModal({ eliminar: a })}>Eliminar</button></>;
+        if (a.abierto === false) return <>{boton("REAPERTURA", "Reabrir")}<BotonServidor type="button" className="accion-tabla accion-tabla--fija accion-tabla--peligro" disabled={!!pendiente} onClick={() => setModal({ eliminar: a })}>Eliminar</BotonServidor></>;
         return a.esSede ? boton("RETIRO_SEDE", "Quitar sede") : <>{boton("DESIGNACION_SEDE", "Hacer sede")}{boton("CIERRE", "Cerrar", true)}</>;
       },
     }]),
@@ -89,7 +88,7 @@ export default function Aeropuertos() {
     <PaginaGestion
       titulo="Aeropuertos"
       descripcion="Las sedes son el origen de todos los envíos. Cerrar un aeropuerto o cambiar una sede respeta los envíos ya aceptados."
-      acciones={soloLectura ? null : <button type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar aeropuertos</button>}
+      acciones={soloLectura ? null : <BotonServidor type="button" className="boton boton--primario" onClick={() => setModal("registrar")}><IconoMas /> Registrar aeropuertos</BotonServidor>}
     >
       <BarraFiltros
         onRecargar={tabla.recargar} recargando={tabla.recargando}
@@ -115,7 +114,7 @@ export default function Aeropuertos() {
           onListo={() => { setModal(null); refrescar(); }}
           onImportar={(archivos, omitirErrores) => {
             setModal(null);
-            archivos.forEach((archivo) => iniciar({ archivo, request: { tipoArchivo: TIPO_ARCHIVO.AEROPUERTOS, omitirErrores }, tipo: "AEROPUERTOS" }).catch((e) => notify("danger", e.message)));
+            archivos.forEach((archivo) => iniciar({ archivo, request: { tipoArchivo: TIPO_ARCHIVO.AEROPUERTOS, omitirErrores }, tipo: "AEROPUERTOS" }));
           }}
         />
       )}
@@ -124,7 +123,7 @@ export default function Aeropuertos() {
         <Confirmacion titulo={`Eliminar ${modal.eliminar.codigo}`} accion="Eliminar aeropuerto" peligro
           mensaje={`${modal.eliminar.codigo} · ${modal.eliminar.ciudad} sale de la lista, su código queda libre y no se puede deshacer. Antes debes eliminar sus planes de vuelo. Sus datos se borran cuando ningún pedido o vuelo lo mencione.`}
           onCerrar={() => setModal(null)}
-          onConfirmar={() => { const a = modal.eliminar; setModal(null); conTarea({ titulo: `Eliminando ${a.codigo}`, despues: refrescar }, () => eliminarAeropuerto(a.codigo)).catch(() => {}); }} />
+          onConfirmar={() => { const a = modal.eliminar; setModal(null); conTarea({ titulo: "Eliminando aeropuerto", detalle: `Se está eliminando el aeropuerto ${a.codigo}.`, tituloOk: "Aeropuerto eliminado", tituloError: "No se pudo eliminar el aeropuerto", fallo: `El aeropuerto ${a.codigo} no se eliminó`, despues: refrescar }, () => eliminarAeropuerto(a.codigo)).catch(() => {}); }} />
       )}
 
       <EventosAeropuerto soloLectura={soloLectura} />
@@ -158,7 +157,7 @@ function RegistrarAeropuertos({ onCerrar, onListo, onImportar }) {
     setError(null);
     try {
       await registrarAeropuerto({ codigo, ciudad: f.ciudad.trim(), pais: f.pais, alias: f.alias.trim() || f.ciudad.trim().slice(0, 4).toLowerCase(), capacidad: cap, latitud: lat, longitud: lon, esSede: false });
-      notify("success", `Aeropuerto ${codigo} registrado.`);
+      notify("success", "Aeropuerto registrado", `El aeropuerto ${codigo} se registró correctamente.`);
       onListo();
     } catch (e) {
       setError(e.message);
@@ -170,9 +169,9 @@ function RegistrarAeropuertos({ onCerrar, onListo, onImportar }) {
     <Modal titulo="Registrar aeropuertos" capa={capaLimiteImportaciones(cupoImportaciones, maxImportaciones)}  descripcion="Uno a la vez o el archivo de aeropuertos del curso." onCerrar={onCerrar} bloqueado={enviando} ancho="ancho"
       pie={<>
         <button type="button" className="boton boton--fantasma" onClick={onCerrar} disabled={enviando}>Cancelar</button>
-        <button type="button" className="boton boton--primario" disabled={enviando} onClick={() => (modo === "manual" ? registrar() : (archivos.length ? onImportar(archivos, omitirErrores) : setError("Elige al menos un archivo.")))}>
+        <BotonServidor type="button" className="boton boton--primario" disabled={enviando} onClick={() => (modo === "manual" ? registrar() : (archivos.length ? onImportar(archivos, omitirErrores) : setError("Elige al menos un archivo.")))}>
           {modo === "manual" ? (enviando ? "Registrando..." : "Registrar aeropuerto") : archivos.length > 1 ? `Importar ${archivos.length} archivos` : "Importar archivo"}
-        </button>
+        </BotonServidor>
       </>}>
       <ModoRegistro value={modo} onChange={(v) => { setModo(v); setError(null); }} />
       {modo === "manual" ? (

@@ -97,7 +97,7 @@ public class GestionUsuarioService {
         if (G4DUtility.Convertor.toAdmissible(request.getPais()) == null) throw new G4DException("Selecciona el país.");
         UsuarioEntity usuario = usuarioService.crear(nombres, apellidos, correo, G4DSecurity.hashear(request.getContrasenia()),
                 paisService.obtenerParaUsuario(request.getPais()), rol(request.getRol()));
-        return new AuthenticationResponse(true, String.format("Usuario '%s' creado!", usuario.getCodigo()), usuarioMapper.toDTO(usuario));
+        return new AuthenticationResponse(true, String.format("El usuario %s se creó correctamente.", usuario.getCodigo()), usuarioMapper.toDTO(usuario));
     }
 
     // El código se reasigna con el siguiente libre del rol destino (misma transacción). Sus tokens se renuevan con el rol nuevo.
@@ -105,12 +105,11 @@ public class GestionUsuarioService {
         UsuarioEntity usuario = this.buscar(request.getCodigo());
         noSobreSiMismo(usuario, "cambiar el rol de");
         noSobreDemo(usuario);
-        if (Boolean.TRUE.equals(usuario.getEnBaja()) || usuario.getEstado() == EstadoUsuario.DISABLED) throw new G4DException("La cuenta está en baja: reactívala antes de cambiar su rol.");
+        if (Boolean.TRUE.equals(usuario.getEnBaja()) || usuario.getEstado() == EstadoUsuario.DISABLED) throw new G4DException(String.format("La cuenta de %s está en baja.", usuario.getNombres()));
         validarSinTareas(usuario, "cambiar el rol de");
         if (rol(request.getRol()) != usuario.getRol()) validarSinPedidosEnCurso(usuario, "cambiar el rol de");
-        String anterior = usuario.getCodigo();
         UsuarioEntity actualizado = usuarioService.cambiarRol(usuario.getId(), rol(request.getRol()), sesionService::invalidarTokens);
-        return new AuthenticationResponse(true, String.format("Rol actualizado: '%s' ahora es '%s' (%s).", anterior, actualizado.getCodigo(), actualizado.getRol()), usuarioMapper.toDTO(actualizado));
+        return new AuthenticationResponse(true, String.format("%s ahora es %s, con el código %s.", actualizado.getNombres(), actualizado.getRol().name().toLowerCase(), actualizado.getCodigo()), usuarioMapper.toDTO(actualizado));
     }
 
     // DISABLED solicita la baja: la cuenta termina lo que tiene en curso y el proceso de bajas la deshabilita y cierra sus
@@ -124,12 +123,12 @@ public class GestionUsuarioService {
             if (usuario.getEstado() == EstadoUsuario.DISABLED || Boolean.TRUE.equals(usuario.getEnBaja())) throw new G4DException(String.format("El usuario '%s' ya está en baja.", usuario.getCodigo()));
             if (usuario.getRol() == TipoUsuario.ADMINISTRADOR && !usuarioService.hayOtroAdministrador(usuario.getId())) throw new G4DException("Debe quedar al menos un administrador.");
             procesosService.darDeBaja(usuario);
-            return new AuthenticationResponse(true, String.format("El usuario '%s' se deshabilitará cuando termine lo que tiene en curso.", usuario.getCodigo()), usuarioMapper.toDTO(usuario));
+            return new AuthenticationResponse(true, String.format("La cuenta de %s se deshabilitará cuando termine lo que tiene en curso.", usuario.getNombres()), usuarioMapper.toDTO(usuario));
         }
-        if (usuario.getFechaHoraEliminacion() != null) throw new G4DException("El cliente pidió eliminar su cuenta: solo él puede reactivarla.");
+        if (usuario.getFechaHoraEliminacion() != null) throw new G4DException(String.format("%s pidió eliminar su cuenta.", usuario.getNombres()));
         usuario.setEnBaja(false);
         if (usuario.getEstado() == EstadoUsuario.DISABLED) usuario.setEstado(EstadoUsuario.OFFLINE);
         usuarioService.save(usuario);
-        return new AuthenticationResponse(true, String.format("Usuario '%s' habilitado.", usuario.getCodigo()), usuarioMapper.toDTO(usuario));
+        return new AuthenticationResponse(true, String.format("La cuenta de %s se habilitó correctamente.", usuario.getNombres()), usuarioMapper.toDTO(usuario));
     }
 }

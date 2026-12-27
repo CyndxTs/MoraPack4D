@@ -1,0 +1,17 @@
+.aviso-servidor {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin: 0 0 12px; padding: 9px 12px; border-radius: 10px;
+  font-size: 0.85rem; line-height: 1.4; text-align: left;
+  color: #bfe3ff; background: rgba(120, 198, 255, 0.08); border: 1px solid rgba(120, 198, 255, 0.2);
+  &--caido { color: #FFDFA3; background: rgba(255, 194, 77, 0.09); border-color: rgba(255, 194, 77, 0.28); }
+  button {
+    flex: none; height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid currentColor; background: transparent;
+    font: inherit; font-weight: 600; color: inherit; cursor: pointer;
+    transition: background-color 160ms ease;
+    &:hover:not(:disabled) { background: rgba(255, 194, 77, 0.14); }
+    &:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+    &:disabled { opacity: 0.5; cursor: default; }
+  }
+}
+// Entre el cuerpo del modal y sus botones
+.modal2__servidor, .modal-servidor { margin: 0 20px 12px; }

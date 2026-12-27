@@ -195,7 +195,7 @@ public class PedidoService {
     }
 
     // Lotes del plan vigente de un pedido (vacío si aún no se planificó)
-    private List<LoteEntity> lotesVigentes(PedidoEntity pedido) {
+    public List<LoteEntity> lotesVigentes(PedidoEntity pedido) {
         SegmentacionEntity sVigente = pedido.getSegmentaciones().stream().filter(sg -> sg.getFechaHoraSustitucion() == null).findFirst().orElse(null);
         return (sVigente != null) ? sVigente.getLotes() : new ArrayList<>();
     }
@@ -216,14 +216,14 @@ public class PedidoService {
 
     // Se cancela mientras no tenga ruta o falte más del límite (PARAMETROS) para su primer vuelo. null = cancelable
     private String motivoNoCancelable(PedidoEntity pedido) {
-        if (pedido.getEstado() != EstadoPedido.ACTIVO) return String.format("El pedido ('%s') ya fue cancelado.", pedido.getCodigo());
-        if (Boolean.TRUE.equals(pedido.getCancelacionSolicitada())) return String.format("El pedido ('%s') ya se está cancelando.", pedido.getCodigo());
-        if (esEntregaDirecta(pedido)) return String.format("El pedido ('%s') ya fue entregado en sede.", pedido.getCodigo());
+        if (pedido.getEstado() != EstadoPedido.ACTIVO) return String.format("El pedido %s ya fue cancelado.", pedido.getCodigo());
+        if (Boolean.TRUE.equals(pedido.getCancelacionSolicitada())) return String.format("El pedido %s ya se está cancelando.", pedido.getCodigo());
+        if (esEntregaDirecta(pedido)) return String.format("El pedido %s ya fue entregado en sede.", pedido.getCodigo());
         if (!Boolean.TRUE.equals(pedido.getFueAtendido())) return null;
         LocalDateTime salida = this.primeraSalida(pedido), ahora = LocalDateTime.now();
-        if (salida == null || !salida.isAfter(ahora)) return String.format("El pedido ('%s') ya inició su traslado y no se puede cancelar.", pedido.getCodigo());
+        if (salida == null || !salida.isAfter(ahora)) return String.format("El pedido %s ya inició su traslado y no se puede cancelar.", pedido.getCodigo());
         int horas = this.horasLimiteDeCancelacion();
-        if (salida.isBefore(ahora.plusHours(horas))) return String.format("El pedido ('%s') se prepara para el despegue: solo se cancela hasta %d h antes de su primer vuelo.", pedido.getCodigo(), horas);
+        if (salida.isBefore(ahora.plusHours(horas))) return String.format("El pedido %s se prepara para el despegue: solo se cancela hasta %d h antes de su primer vuelo.", pedido.getCodigo(), horas);
         return null;
     }
 
@@ -232,21 +232,30 @@ public class PedidoService {
     }
 
     // Pedidos de operación de un cliente (más recientes primero), con salida/llegada del plan vigente
+    // ---------- Pedidos de un cliente ----------
+    private static final int MAX_PEDIDOS_DE_CLIENTE = 2000;
+
+    public List<PedidoEntity> deCliente(String codCliente, String espacio) {
+        return pedidoRepository.findAllByEspacioAndTipoEscenarioAndCliente_CodigoOrderByFechaHoraGeneracionDesc(espacio, TipoEscenario.OPERACION, codCliente, PageRequest.of(0, MAX_PEDIDOS_DE_CLIENTE));
+    }
+
+    // Lista en la que lo ve el cliente: EN_CURSO (sin ruta o con algún lote por llegar) | ENTREGADOS | NO_ENTREGADOS (cancelado o no atendido)
+    public String vistaDeCliente(PedidoEntity pedido, LocalDateTime ahora) {
+        if (pedido.getEstado() != EstadoPedido.ACTIVO) return "NO_ENTREGADOS";
+        boolean enCurso = !Boolean.TRUE.equals(pedido.getFueAtendido())
+                || this.lotesVigentes(pedido).stream().anyMatch(l -> l.getRuta() != null && l.getRuta().getFechaHoraLlegada().isAfter(ahora));
+        return enCurso ? "EN_CURSO" : "ENTREGADOS";
+    }
+
     @Transactional(readOnly = true)
     public ListResponse listarDeCliente(String codCliente, ListRequest request, String espacio) {
         int pagina = (request != null && request.getPagina() != null && request.getPagina() >= 0) ? request.getPagina() : 0;
         int tamanio = (request != null && request.getTamanio() != null && request.getTamanio() > 0) ? Math.min(request.getTamanio(), 200) : 50;
-        List<PedidoEntity> todos = new ArrayList<>(this.findAllByAttributes(espacio, TipoEscenario.OPERACION.toString(), codCliente, null, null, null, null, null, org.springframework.data.domain.PageRequest.of(0, 2000)));
-        todos.sort(Comparator.comparing(PedidoEntity::getFechaHoraGeneracion).reversed());
-        // EN_CURSO: activos sin planificar o con algún lote que aún no llega | ENTREGADOS: el resto (historial)
+        List<PedidoEntity> todos = new ArrayList<>(this.deCliente(codCliente, espacio));
         String vista = (request != null && request.getFiltro() != null) ? request.getFiltro().trim().toUpperCase() : null;
         if (vista != null) {
             LocalDateTime ahora = LocalDateTime.now();
-            todos.removeIf(entity -> {
-                boolean enCurso = entity.getEstado() == EstadoPedido.ACTIVO && (!Boolean.TRUE.equals(entity.getFueAtendido())
-                        || this.lotesVigentes(entity).stream().anyMatch(l -> l.getRuta() != null && l.getRuta().getFechaHoraLlegada().isAfter(ahora)));
-                return "EN_CURSO".equals(vista) ? !enCurso : enCurso;
-            });
+            todos.removeIf(entity -> !this.vistaDeCliente(entity, ahora).equals(vista));
         }
         List<DTO> dtos = new ArrayList<>();
         todos.stream().skip((long) pagina * tamanio).limit(tamanio).forEach(entity -> {
@@ -264,6 +273,7 @@ public class PedidoService {
             dto.setFechaHoraUltimaLlegada(llegada != null ? G4DUtility.Convertor.toDisplayString(llegada) : null);
             dto.setCancelable(this.esCancelable(entity));
             dto.setCiudadDestino(entity.getDestino().getCiudad());
+            dto.setFechaHoraCancelacion(entity.getFechaHoraCancelacion() != null ? G4DUtility.Convertor.toDisplayString(entity.getFechaHoraCancelacion()) : null);
             dtos.add(dto);
         });
         ListResponse response = new ListResponse(true, String.format("%d", todos.size()), dtos);
@@ -274,9 +284,9 @@ public class PedidoService {
     // Cancelación pedida por el propio cliente: solo sus pedidos
     @Transactional
     public GenericResponse cancelarDeCliente(String codigo, String codCliente, String espacio, boolean operacionOcupada) {
-        PedidoEntity pedido = this.findByUniqueAttributes(codigo, TipoEscenario.OPERACION.toString(), espacio).orElseThrow(() -> new G4DException(String.format("El pedido ('%s') no existe.", codigo)));
+        PedidoEntity pedido = this.findByUniqueAttributes(codigo, TipoEscenario.OPERACION.toString(), espacio).orElseThrow(() -> new G4DException(String.format("El pedido %s no existe.", codigo)));
         if (pedido.getCliente() == null || !pedido.getCliente().getCodigo().equals(codCliente)) {
-            throw new G4DException(String.format("El pedido ('%s') no existe.", codigo));
+            throw new G4DException(String.format("El pedido %s no existe.", codigo));
         }
         return this.cancelar(codigo, espacio, operacionOcupada);
     }
@@ -285,16 +295,16 @@ public class PedidoService {
     // bajas la aplica al terminar (aplicarla ahora dejaría espacio reservado en los vuelos para un pedido cancelado).
     @Transactional
     public GenericResponse cancelar(String codigo, String espacio, boolean operacionOcupada) {
-        PedidoEntity pedido = this.findByUniqueAttributes(codigo, TipoEscenario.OPERACION.toString(), espacio).orElseThrow(() -> new G4DException(String.format("El pedido ('%s') no existe.", codigo)));
+        PedidoEntity pedido = this.findByUniqueAttributes(codigo, TipoEscenario.OPERACION.toString(), espacio).orElseThrow(() -> new G4DException(String.format("El pedido %s no existe.", codigo)));
         String motivo = this.motivoNoCancelable(pedido);
         if (motivo != null) throw new G4DException(motivo);
         if (operacionOcupada) {
             pedido.setCancelacionSolicitada(true);
             this.save(pedido);
-            return new GenericResponse(true, String.format("El pedido '%s' se cancelará en cuanto termine la planificación en curso.", codigo));
+            return new GenericResponse(true, String.format("El pedido %s se cancelará en cuanto termine la planificación en curso.", codigo));
         }
         this.aplicarCancelacion(pedido);
-        return new GenericResponse(true, String.format("Pedido '%s' cancelado correctamente!", codigo));
+        return new GenericResponse(true, String.format("El pedido %s se canceló correctamente.", codigo));
     }
 
     // Libera la capacidad de los vuelos y deja los registros como no vigentes (soft delete)
@@ -441,7 +451,7 @@ public class PedidoService {
         Set<String> existentes = new HashSet<>(pedidoRepository.findCodigosExistentes(espacio, tipoEscenario.toString(), codigos));
         if (!omitirErrores && (!repetidosEnLote.isEmpty() || !existentes.isEmpty())) {
             String codigo = !repetidosEnLote.isEmpty() ? repetidosEnLote.get(0) : existentes.iterator().next();
-            throw new G4DException(String.format("El pedido '%s' está repetido (cerca de la línea #%d). Activa \"Omitir errores\" para saltar las líneas con error.", codigo, linea));
+            throw new G4DException(String.format("El pedido '%s' está repetido (cerca de la línea %d).", codigo, linea));
         }
         int antes = pedidos.size();
         Set<String> vistos = new HashSet<>();
@@ -568,8 +578,8 @@ public class PedidoService {
                     } catch (RuntimeException e) {
                         // "Omitir errores": la línea con error se salta; si no, se cancela la importación
                         if (!omitirErrores) {
-                            String motivo = (e instanceof G4DException) ? e.getMessage() : String.format("La línea #%d no sigue el formato esperado.", numLinea);
-                            throw new G4DException(motivo + " Activa \"Omitir errores\" para saltar las líneas con error.");
+                            String motivo = (e instanceof G4DException) ? e.getMessage() : String.format("La línea %d tiene un formato incorrecto.", numLinea);
+                            throw new G4DException(motivo);
                         }
                         lineasConError++;
                     }
@@ -596,10 +606,7 @@ public class PedidoService {
             poolAeropuertos.clear();
             poolClientes.clear();
             br.close();
-            String detalle = String.format("Se importaron %d pedidos.", importados)
-                    + ((omitidos > 0) ? String.format(" Se omitieron %d porque su cliente no existe.", omitidos) : "")
-                    + ((repetidos > 0) ? String.format(" Se omitieron %d repetidos.", repetidos) : "")
-                    + ((lineasConError > 0) ? String.format(" Se omitieron %d líneas con error.", lineasConError) : "");
+            String detalle = ImportationService.resultado(importados, "pedidos", omitidos + repetidos + lineasConError);
             communicationService.enviar(statusDestination, new StatusPayload(EstadoEjecucion.DETENIDO, EstadoFinalizacion.EXITOSO, detalle));
             return importados;
         } catch (ArrayIndexOutOfBoundsException | NoSuchElementException | NumberFormatException e) {

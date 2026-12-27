@@ -1,9 +1,11 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { AvisoServidor, BotonServidor } from "../../servidor/Servidor";
 import { useLocation, useNavigate } from "react-router-dom";
 import * as api from "../../api/auth";
 import { useAuth } from "../AuthContext";
 import { ROLES, RUTA_INICIO_POR_ROL, puedeEntrar } from "../session";
 import { useNotify } from "../../notifications/NotificationContext";
+import { servidorBloqueado, useServidorBloqueado } from "../../servidor/estado";
 import GoogleButton from "./GoogleButton";
 import { GOOGLE_CLIENT_ID } from "../../config";
 import CodigoInput from "./CodigoInput";
@@ -49,6 +51,7 @@ function Modal({ modal, cerrar, abrir, login, completarIngreso }) {
   const navigate = useNavigate();
   const location = useLocation();
   const notify = useNotify();
+  const servidorCaido = useServidorBloqueado();
   const [vista, setVista] = useState(modal.vista);
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState(null);
@@ -84,12 +87,12 @@ function Modal({ modal, cerrar, abrir, login, completarIngreso }) {
     return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = overflow; };
   }, [cerrar, enviando]);
 
-  // Países (solo cuando se necesitan)
+  // Países (solo cuando se necesitan; si el server estaba apagado, se piden cuando responde)
   useEffect(() => {
-    if ((vista === "registro" || vista === "google") && paises.length === 0) {
+    if ((vista === "registro" || vista === "google") && paises.length === 0 && !servidorCaido) {
       api.listarPaisesPublico().then((l) => setPaises([...l].sort((a, b) => a.nombre.localeCompare(b.nombre, "es")))).catch(() => {});
     }
-  }, [vista, paises.length]);
+  }, [vista, paises.length, servidorCaido]);
 
   // Tras iniciar sesión: se queda en la página si su rol puede verla; si no, a su inicio (registro: área del cliente)
   const alIngresar = useCallback((usuario, mensaje) => {
@@ -104,6 +107,7 @@ function Modal({ modal, cerrar, abrir, login, completarIngreso }) {
   }, [cerrar, notify, modal.desde, location.pathname, location.search, navigate]);
 
   const ejecutar = async (fn) => {
+    if (servidorBloqueado()) return; // Google y el código de 6 dígitos no pasan por un botón nuestro
     setError(null);
     setEnviando(true);
     try {
@@ -235,6 +239,7 @@ function Modal({ modal, cerrar, abrir, login, completarIngreso }) {
           <p>{vista === "codigo" ? subtituloCodigo : subtitulo}</p>
         </header>
 
+        <AvisoServidor />
         {info && <p className="auth-msg auth-msg--info">{info}</p>}
 
         <div className="auth-vista" key={vista}>
@@ -244,9 +249,9 @@ function Modal({ modal, cerrar, abrir, login, completarIngreso }) {
               <Campo label="Contraseña" type="password" value={contrasenia} onChange={setContrasenia} autoComplete="current-password" disabled={enviando} />
               <button type="button" className="auth-link auth-link--derecha" onClick={() => irA("olvido")}>¿Olvidaste tu contraseña?</button>
               {error && <p className="auth-msg auth-msg--error" role="alert">{error}</p>}
-              <button type="submit" className="auth-primario" disabled={enviando || !correo.trim() || !contrasenia}>
+              <BotonServidor type="submit" className="auth-primario" disabled={enviando || !correo.trim() || !contrasenia}>
                 {enviando ? "Ingresando..." : "Ingresar"}
-              </button>
+              </BotonServidor>
               {GOOGLE_CLIENT_ID && <div className="auth-separador"><span>o</span></div>}
               <GoogleButton onCredencial={(c) => conGoogle(c)} />
               <p className="auth-pie">¿No tienes cuenta? <button type="button" className="auth-link" onClick={() => irA("registro")}>Regístrate</button></p>
@@ -267,9 +272,9 @@ function Modal({ modal, cerrar, abrir, login, completarIngreso }) {
               </div>
               {terminos}
               {error && <p className="auth-msg auth-msg--error" role="alert">{error}</p>}
-              <button type="submit" className="auth-primario" disabled={enviando || registroIncompleto}>
+              <BotonServidor type="submit" className="auth-primario" disabled={enviando || registroIncompleto}>
                 {enviando ? "Enviando código..." : "Crear cuenta"}
-              </button>
+              </BotonServidor>
               {GOOGLE_CLIENT_ID && <div className="auth-separador"><span>o</span></div>}
               <GoogleButton texto="signup_with" onCredencial={(c) => conGoogle(c)} />
               <p className="auth-pie">¿Ya tienes cuenta? <button type="button" className="auth-link" onClick={() => irA("login")}>Inicia sesión</button></p>
@@ -286,14 +291,14 @@ function Modal({ modal, cerrar, abrir, login, completarIngreso }) {
                 </div>
               )}
               {error && <p className="auth-msg auth-msg--error" role="alert">{error}</p>}
-              <button type="submit" className="auth-primario" disabled={enviando || codigo.length !== 6 || (proposito === "RECUPERACION" && (contrasenia.length < 8 || !confirmacion))}>
+              <BotonServidor type="submit" className="auth-primario" disabled={enviando || codigo.length !== 6 || (proposito === "RECUPERACION" && (contrasenia.length < 8 || !confirmacion))}>
                 {enviando ? "Verificando..." : proposito === "REGISTRO" ? "Verificar y crear cuenta" : "Cambiar contraseña"}
-              </button>
+              </BotonServidor>
               <p className="auth-pie">
                 ¿No te llegó?{" "}
                 {reenvio > 0
                   ? <span className="auth-espera">Podrás reenviarlo en {Math.floor(reenvio / 60)}:{String(reenvio % 60).padStart(2, "0")}</span>
-                  : <button type="button" className="auth-link" onClick={reenviar} disabled={enviando}>Reenviar código</button>}
+                  : <BotonServidor type="button" className="auth-link" onClick={reenviar} disabled={enviando}>Reenviar código</BotonServidor>}
               </p>
               <p className="auth-pie"><button type="button" className="auth-link auth-link--tenue" onClick={() => irA(proposito === "REGISTRO" ? "registro" : "olvido")}>← Cambiar correo</button></p>
             </form>
@@ -303,9 +308,9 @@ function Modal({ modal, cerrar, abrir, login, completarIngreso }) {
             <form onSubmit={pedirRecuperacion} noValidate>
               <Campo label="Correo" type="email" value={correo} onChange={setCorreo} autoComplete="email" autoFocus disabled={enviando} />
               {error && <p className="auth-msg auth-msg--error" role="alert">{error}</p>}
-              <button type="submit" className="auth-primario" disabled={enviando || !correo.trim()}>
+              <BotonServidor type="submit" className="auth-primario" disabled={enviando || !correo.trim()}>
                 {enviando ? "Enviando..." : "Enviar código"}
-              </button>
+              </BotonServidor>
               <p className="auth-pie"><button type="button" className="auth-link" onClick={() => irA("login")}>← Volver a iniciar sesión</button></p>
             </form>
           )}
@@ -319,9 +324,9 @@ function Modal({ modal, cerrar, abrir, login, completarIngreso }) {
               <SelectPais value={pais} onChange={setPais} paises={paises} disabled={enviando} />
               {terminos}
               {error && <p className="auth-msg auth-msg--error" role="alert">{error}</p>}
-              <button type="submit" className="auth-primario" disabled={enviando || !pais || !aceptaTerminos}>
+              <BotonServidor type="submit" className="auth-primario" disabled={enviando || !pais || !aceptaTerminos}>
                 {enviando ? "Creando cuenta..." : "Crear mi cuenta"}
-              </button>
+              </BotonServidor>
               <p className="auth-pie"><button type="button" className="auth-link auth-link--tenue" onClick={() => abrir("login")}>Cancelar</button></p>
             </form>
           )}
