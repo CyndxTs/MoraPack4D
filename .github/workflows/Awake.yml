@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Llamar al health hasta que responda
+      - name: Sacando al server de la cama
         env:
           URL: https://cdx-morapack4d-server.onrender.com/api/health
           PINGS: "20"
@@ -20,15 +20,30 @@ jobs:
         run: |
           for i in $(seq 1 "$PINGS"); do
             inicio=$SECONDS
+            echo "($i/$PINGS) Tu: Despierta!"
+            echo -n "Server: "
             codigo=$(curl -s -o respuesta.txt -w '%{http_code}' --max-time "$SEGUNDOS" "$URL" || true)
-            echo "Ping $i: HTTP $codigo"
+            demora=$((SECONDS - inicio))
             if [ "$codigo" = "200" ] && grep -q '"bd"' respuesta.txt; then
-              echo "Server despierto: $(cat respuesta.txt)"
+              echo "o.0?! (HTTP 200, $demora s)"
+              echo "El server despertó."
               exit 0
             fi
+            case "$codigo" in
+              000|200) echo "*Zzz..*" ;;
+              4*)
+                echo "x.~!! (HTTP $codigo, $demora s)"
+                echo "El server tenía la puerta de su cuarto cerrada." ;;
+              5*)
+                echo "x.~!! (HTTP $codigo, $demora s)"
+                echo "El server está muerto." ;;
+              *)
+                echo "?.? (HTTP $codigo, $demora s)"
+                echo "El server habla dormido." ;;
+            esac
+            echo ""
             rm -f respuesta.txt
-            falta=$((SEGUNDOS - (SECONDS - inicio)))
-            if [ "$falta" -gt 0 ]; then sleep "$falta"; fi
+            if [ "$demora" -lt "$SEGUNDOS" ]; then sleep $((SEGUNDOS - demora)); fi
           done
           echo "El server no despertó."
           exit 1
