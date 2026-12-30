@@ -1,0 +1,34 @@
+name: Awake
+
+on:
+  schedule:
+    - cron: "45,50,55 12 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  awake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Llamar al health hasta que responda
+        env:
+          URL: https://cdx-morapack4d-server.onrender.com/api/health
+          PINGS: "20"
+          SEGUNDOS: "15"
+        run: |
+          for i in $(seq 1 "$PINGS"); do
+            inicio=$SECONDS
+            codigo=$(curl -s -o respuesta.txt -w '%{http_code}' --max-time "$SEGUNDOS" "$URL" || true)
+            echo "Ping $i: HTTP $codigo"
+            if [ "$codigo" = "200" ] && grep -q '"bd"' respuesta.txt; then
+              echo "Server despierto: $(cat respuesta.txt)"
+              exit 0
+            fi
+            rm -f respuesta.txt
+            falta=$((SEGUNDOS - (SECONDS - inicio)))
+            if [ "$falta" -gt 0 ]; then sleep "$falta"; fi
+          done
+          echo "El server no despertó."
+          exit 1
