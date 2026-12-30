@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Sacando al server de la cama
+      - name: Waking up the server
         env:
           URL: https://cdx-morapack4d-server.onrender.com/api/health
           PINGS: "20"
